@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { login } from '../api/auth'
+import { getErrorMessage } from '../utils/error-message'
 
 export default function LoginPage() {
   const navigate = useNavigate()
@@ -14,8 +15,8 @@ export default function LoginPage() {
     try {
       await login(email, password)
       navigate('/tickets')
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err: unknown) {
+      setError(getErrorMessage(err))
     }
   }
 

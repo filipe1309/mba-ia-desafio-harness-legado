@@ -1,5 +1,5 @@
-import { formatTicketRef } from './ticket-service'
+import { formatNotification, TicketReference } from '../domain/ticket-formatter'
 
-export function notifyAssignee(ticket: { id: string; title: string }, assigneeId: string) {
-  console.log(`[notificacao] chamado ${formatTicketRef(ticket)} atribuido para ${assigneeId}`)
+export function notifyAssignee(ticket: TicketReference, assigneeId: string) {
+  console.log(`[notificacao] ${formatNotification(ticket, assigneeId)}`)
 }

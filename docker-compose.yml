@@ -1,14 +1,168 @@
 services:
   db:
     image: postgres:16
+    labels: &balcao-labels
+      com.balcao.harness.copy-hash: ${BALCAO_COPY_HASH}
+      com.balcao.harness.project: ${BALCAO_PROJECT_NAME}
     environment:
       POSTGRES_USER: balcao
       POSTGRES_PASSWORD: balcao
       POSTGRES_DB: balcao
-    ports:
-      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U balcao -d balcao"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks:
+      - app
+
+  init:
+    image: balcao-api:${BALCAO_COPY_HASH}
+    build:
+      context: .
+      dockerfile: scripts/env/Dockerfile.api
+    labels: *balcao-labels
+    command: ["node", "/opt/balcao/container-runtime.mjs", "init"]
+    environment: &api-environment
+      DATABASE_URL: postgresql://balcao:balcao@db:5432/balcao
+      NODE_ENV: development
+      AI_MODE: fake
+      JWT_SECRET: dev-secret
+      PORT: "4000"
+      UPLOAD_DIR: /uploads
+      CORS_ORIGIN: ${BALCAO_CORS_ORIGIN}
+    volumes:
+      - type: bind
+        source: ${BALCAO_API_SOURCE}/src
+        target: /app/src
+        read_only: true
+      - type: bind
+        source: ${BALCAO_API_SOURCE}/prisma
+        target: /app/prisma
+        read_only: true
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app
+    restart: "no"
+
+  api:
+    image: balcao-api:${BALCAO_COPY_HASH}
+    build:
+      context: .
+      dockerfile: scripts/env/Dockerfile.api
+    labels: *balcao-labels
+    command: ["node", "/opt/balcao/container-runtime.mjs", "api"]
+    environment: *api-environment
+    ports:
+      - "127.0.0.1:${BALCAO_API_HOST_PORT}:4000"
+    volumes:
+      - type: bind
+        source: ${BALCAO_API_SOURCE}/src
+        target: /app/src
+        read_only: true
+      - type: bind
+        source: ${BALCAO_API_SOURCE}/prisma
+        target: /app/prisma
+        read_only: true
+      - type: bind
+        source: ${BALCAO_UPLOAD_DIR}
+        target: /uploads
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    networks:
+      - app
+    restart: unless-stopped
+
+  worker:
+    image: balcao-api:${BALCAO_COPY_HASH}
+    labels: *balcao-labels
+    command: ["node", "/opt/balcao/container-runtime.mjs", "worker"]
+    environment:
+      DATABASE_URL: postgresql://balcao:balcao@db:5432/balcao
+      NODE_ENV: development
+      AI_MODE: fake
+      TRIAGE_INTERVAL_MS: "2000"
+      WORKER_HEALTH_PORT: "4001"
+    volumes:
+      - type: bind
+        source: ${BALCAO_API_SOURCE}/src
+        target: /app/src
+        read_only: true
+      - type: bind
+        source: ${BALCAO_API_SOURCE}/prisma
+        target: /app/prisma
+        read_only: true
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 5s
+    networks:
+      - app
+    restart: unless-stopped
+
+  web:
+    image: balcao-web:${BALCAO_COPY_HASH}
+    build:
+      context: .
+      dockerfile: scripts/env/Dockerfile.web
+    labels: *balcao-labels
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--strictPort"]
+    environment:
+      API_PROXY_TARGET: http://api:4000
+    ports:
+      - "127.0.0.1:${BALCAO_WEB_HOST_PORT}:5173"
+    volumes:
+      - type: bind
+        source: ${BALCAO_WEB_SOURCE}/src
+        target: /app/src
+        read_only: true
+      - type: bind
+        source: ${BALCAO_WEB_SOURCE}/index.html
+        target: /app/index.html
+        read_only: true
+      - type: bind
+        source: ${BALCAO_WEB_SOURCE}/vite.config.ts
+        target: /app/vite.config.ts
+        read_only: true
+      - type: bind
+        source: ${BALCAO_WEB_SOURCE}/tsconfig.json
+        target: /app/tsconfig.json
+        read_only: true
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    networks:
+      - app
+    restart: unless-stopped
 
 volumes:
   pgdata:
+    name: ${BALCAO_PROJECT_NAME}-pgdata
+    labels: *balcao-labels
+
+networks:
+  app:
+    name: ${BALCAO_PROJECT_NAME}-app
+    labels: *balcao-labels

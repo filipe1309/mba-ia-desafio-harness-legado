@@ -1,0 +1,88 @@
+# Ambiente local
+
+Este guia descreve o ciclo de vida implementado no workspace e separa testes de código de verificações que ainda dependem do Docker. O estado geral e os limites de execução estão no [README](../README.md); o histórico inicial permanece em [baseline-harness.md](baseline-harness.md).
+
+## Pré-requisitos
+
+- Node.js 22 ou superior e npm.
+- Docker com o plugin `docker compose` disponível para o ciclo de vida local.
+- Dependências instaladas nos diretórios usados pelos comandos. O build das imagens do ambiente usa os lockfiles próprios da API e do web.
+
+O runtime foi exercitado com duas cópias isoladas e simultâneas neste host: A usou API `http://localhost:53276` e web `http://localhost:53277`; B usou API `http://localhost:61033` e web `http://localhost:61034`. Ambas passaram health e login pelo front. Na B foi criado `Fatura em dobro, urgente`; o worker classificou Financeiro/Urgente em cerca de 1,5 segundo, e o arquivo `acceptance-attachment.txt` foi gravado somente no diretório de uploads da B. A lista da A não exibiu o chamado recém-criado na B; um chamado de verificação criado na A também foi triado independentemente.
+
+A suíte blackbox foi obtida de um clone independente do repositório base e passou nas duas APIs (8 arquivos e 51 testes em cada execução). O runtime passou por restart do Docker durante o ensaio; A foi recuperada, B foi iniciada novamente, e ambas ficaram saudáveis. Os dados e uploads de cada cópia permaneceram em diretórios/volumes distintos. As URLs acima são evidência deste ensaio, não portas fixas para uso futuro.
+
+Para gates e verificações no host, instale os pacotes do projeto e das partes que serão verificadas:
+
+```sh
+npm ci
+npm --prefix api ci
+npm --prefix web ci
+```
+
+A suíte blackbox tem dependências próprias; instale-as apenas quando for executar esse ensaio. A subida por Compose constrói imagens separadas com lockfiles da API e web.
+
+## Subir e encerrar
+
+Na raiz do repositório, inicie o ambiente:
+
+```sh
+node scripts/env/up.mjs
+```
+
+O comando constrói as imagens, sobe Postgres, inicializa migrations e seed, e aguarda health da API, web e worker. Ao concluir, imprime as URLs e o diretório de anexos desta cópia. A API e o web são publicados somente em `127.0.0.1`, usando portas efêmeras; o banco e a porta de readiness do worker não são publicados no host.
+
+Encerre a cópia com:
+
+```sh
+node scripts/env/down.mjs
+```
+
+O encerramento usa timeout e preserva volume do banco e anexos. Não use `docker compose down -v`, comandos de remoção global ou encerramento manual de processos por porta. Não tente liberar a porta 5432: o Compose usa a rede interna do projeto e não a publica no host.
+
+## Isolamento e persistência
+
+A identidade do projeto é derivada do caminho absoluto real da cópia. Estado, lock e configuração ficam em um diretório do usuário, e os recursos Docker recebem labels de propriedade. Antes de operar recursos existentes, o ciclo de vida confere identidade e labels; em caso de incompatibilidade, recusa a operação.
+
+Cada cópia recebe projeto, rede e volume próprios. O banco usa Postgres 16; API e web recebem bindings de loopback escolhidos dinamicamente. Uma colisão detectada durante o bind provoca nova tentativa com portas diferentes. O worker permanece como serviço separado e tem health interno, sem publicação no host. Os anexos ficam em diretório persistente próprio da cópia, cujo caminho é informado na subida.
+
+`down` não remove dados. Remova recursos apenas por um procedimento explicitamente autorizado e dirigido à cópia correta; não há comando de limpeza destrutiva recomendado neste guia.
+
+Se a subida falhar, o cleanup só remove containers novos de serviços ausentes no baseline. Um container substituto de serviço que já existia é preservado e identificado no log para inspeção manual; o script não presume que possa apagar ou restaurar com segurança esse estado. Locks stale também exigem inspeção e remoção manual antes de uma nova tentativa.
+
+## Seed e configuração
+
+A aplicação inicializa com `AI_MODE=fake`. A seed cria as contas e fixtures documentadas abaixo, dentro de uma transação; o adaptador Prisma usa advisory transaction lock para serializar execuções concorrentes. Registros existentes são reutilizados por chaves naturais e não são atualizados pela seed. Nenhuma migration ou alteração de schema foi feita para essa idempotência.
+
+Contas locais:
+
+| Papel | E-mail | Senha |
+| --- | --- | --- |
+| Admin | `admin@balcao.dev` | `Admin@123` |
+| Atendente | `agente@balcao.dev` | `Agente@123` |
+| Cliente | `cliente@balcao.dev` | `Cliente@123` |
+
+A configuração tipada da API exige `DATABASE_URL`; `AI_MODE` aceita `fake` ou `openai`, e o modo OpenAI exige `OPENAI_API_KEY`. Em produção, `JWT_SECRET` explícito é obrigatório. O Compose atual injeta modo fake e segredo de desenvolvimento; não configure chaves reais no repositório.
+
+## Verificações sem subir o runtime
+
+Instale dependências conforme os diretórios envolvidos e execute na raiz:
+
+```sh
+npm run gates
+node --test scripts/gates/*.test.mjs
+node --test scripts/env/*.test.mjs
+env -u DATABASE_URL npm --prefix api test
+(cd api && npx tsc --noEmit)
+npm --prefix web run build
+node --experimental-strip-types --test web/tests/config.test.mjs web/tests/error-message.test.mjs
+```
+
+Resultados verificados em Node 22.14.0: gates G1–G12, 0 findings; 110 testes combinados de `scripts/gates` e `scripts/env`; 84 testes da API sem `DATABASE_URL`; typecheck da API; build web; e 6 testes Node do web. O ciclo de vida foi validado em runtime em A e B, e o blackbox do workspace passou em ambas (51 testes cada, com 9 testes de health/auth repetidos após o restart de B). A suíte oficial independente continua pendente. Consulte [gates.md](gates.md) para escopo e limites dos gates.
+
+## Referências
+
+- [Arquitetura](arquitetura.md)
+- [Gates e kit de mutações](gates.md)
+- [Plano e checkpoints](plano-harness.md)
+- [Incidentes verificáveis](incidentes.md)

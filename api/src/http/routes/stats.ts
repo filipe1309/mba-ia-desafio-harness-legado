@@ -1,36 +1,18 @@
 import { Router } from 'express'
-import { prisma } from '../../repositories/prisma'
-import { requireAuth, requireRole } from '../middlewares/auth'
+import { requireRole } from '../middlewares/auth'
+import { RouteServices } from '../route-services'
 
-const router = Router()
+export function createStatsRoutes(services: RouteServices) {
+  const router = Router()
 
-router.get('/', requireAuth, requireRole('admin'), async (_req, res, next) => {
-  try {
-    const [statusRows, categoryRows, priorityRows] = await Promise.all([
-      prisma.ticket.groupBy({ by: ['status'], _count: { _all: true } }),
-      prisma.ticket.groupBy({ by: ['category'], _count: { _all: true } }),
-      prisma.ticket.groupBy({ by: ['priority'], _count: { _all: true } }),
-    ])
+  router.get('/', services.requireAuth, requireRole('admin'), async (request, res, next) => {
+    void request
+    try {
+      res.json(await services.statsService.getTicketStats())
+    } catch (error) {
+      next(error)
+    }
+  })
 
-    const byStatus: any = { open: 0, in_progress: 0, resolved: 0 }
-    statusRows.forEach((row) => {
-      byStatus[row.status] = row._count._all
-    })
-
-    const byCategory: any = { billing: 0, technical: 0, account: 0, other: 0, untriaged: 0 }
-    categoryRows.forEach((row) => {
-      byCategory[row.category || 'untriaged'] = row._count._all
-    })
-
-    const byPriority: any = { low: 0, medium: 0, high: 0, urgent: 0, untriaged: 0 }
-    priorityRows.forEach((row) => {
-      byPriority[row.priority || 'untriaged'] = row._count._all
-    })
-
-    res.json({ byStatus, byCategory, byPriority })
-  } catch (err) {
-    next(err)
-  }
-})
-
-export default router
+  return router
+}

@@ -1,5 +1,4 @@
-import { User } from '@prisma/client'
-import { prisma } from './prisma'
+import { PrismaClient, User } from '@prisma/client'
 
 export type NewUser = {
   name: string
@@ -15,17 +14,17 @@ export interface UserRepository {
 }
 
 export class PrismaUserRepository implements UserRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
   findById(id: string) {
-    return prisma.user.findUnique({ where: { id } })
+    return this.prisma.user.findUnique({ where: { id } })
   }
 
   findByEmail(email: string) {
-    return prisma.user.findUnique({ where: { email } })
+    return this.prisma.user.findUnique({ where: { email } })
   }
 
   create(data: NewUser) {
-    return prisma.user.create({ data })
+    return this.prisma.user.create({ data })
   }
 }
-
-export const userRepository = new PrismaUserRepository()

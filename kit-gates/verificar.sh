@@ -32,18 +32,16 @@ LOGS=$(mktemp -d "${TMPDIR:-/tmp}/kit-gates.XXXXXX") || { echo "Nao foi possivel
 RESULTADOS="$LOGS/resultados.txt"
 : > "$RESULTADOS"
 
-ARQ_CRIADOS=""
 PASTAS_CRIADAS=""
-PKGS_ALTERADOS=""
+FALHA_RESTAURACAO=0
 
 desfazer() {
   local p
-  if [ -n "$ARQ_CRIADOS" ]; then
-    while IFS= read -r p; do
-      [ -n "$p" ] && rm -f "$p"
-    done <<EOT
-$ARQ_CRIADOS
-EOT
+  if [ -d "$LOGS/planted" ]; then
+    if ! node "$AQUI/mutations.mjs" restore-planted "$LOGS/planted"; then
+      FALHA_RESTAURACAO=1
+      echo "ERRO: arquivo do kit foi alterado; preservado. Estado em $LOGS/planted" >&2
+    fi
   fi
   if [ -n "$PASTAS_CRIADAS" ]; then
     while IFS= read -r p; do
@@ -52,16 +50,19 @@ EOT
 $PASTAS_CRIADAS
 EOT
   fi
-  if [ -n "$PKGS_ALTERADOS" ]; then
-    while IFS= read -r p; do
-      [ -n "$p" ] && git -C "$REPO" checkout -q -- "$p" 2>/dev/null
-    done <<EOT
-$PKGS_ALTERADOS
-EOT
+  if [ -d "$LOGS/manifests" ]; then
+    if ! node "$AQUI/mutations.mjs" restore-manifests "$LOGS/manifests"; then
+      FALHA_RESTAURACAO=1
+      echo "ERRO: manifest alterado; edicao preservada e backup em $LOGS/manifests" >&2
+    fi
   fi
-  ARQ_CRIADOS=""
+  if [ -d "$LOGS/backups" ]; then
+    if ! node "$AQUI/mutations.mjs" restore-all "$LOGS/backups"; then
+      FALHA_RESTAURACAO=1
+      echo "ERRO: nao foi possivel restaurar mutacao do kit; backup preservado em $LOGS/backups" >&2
+    fi
+  fi
   PASTAS_CRIADAS=""
-  PKGS_ALTERADOS=""
 }
 
 INTERROMPIDO=0
@@ -211,17 +212,33 @@ while IFS= read -r VDIR; do
       PASTAS_CRIADAS="$PASTAS_CRIADAS$TOPO_NOVO
 "
     fi
-    cp "$F" "$DEST"
-    ARQ_CRIADOS="$ARQ_CRIADOS$DEST
-"
+    if ! node "$AQUI/mutations.mjs" plant-file "$F" "$DEST" "$LOGS/planted"; then
+      echo "$PROG ... FALHA AO PLANTAR ARQUIVO: $DEST" >&2
+      desfazer
+      echo "sem o arquivo|$NOME|" >> "$RESULTADOS"
+      continue
+    fi
   done < "$ARQUIVOS"
 
   if [ -n "$DEP" ]; then
     set -- $DEP
-    PKG="$1/package.json"
-    PKGS_ALTERADOS="$PKGS_ALTERADOS$PKG
-"
-    (cd "$REPO/$1" && npm pkg set "dependencies.$2=$3" < /dev/null > "$LOGS/$NOME.npm.log" 2>&1)
+    if ! node "$AQUI/mutations.mjs" set-manifest-dependency "$REPO" "$1/package.json" "$2" "$3" "$LOGS/manifests" < /dev/null > "$LOGS/$NOME.npm.log" 2>&1; then
+      echo "$PROG ... FALHA AO ALTERAR MANIFEST (veja $LOGS/$NOME.npm.log)" >&2
+      cat "$LOGS/$NOME.npm.log" >&2
+      desfazer
+      echo "sem o arquivo|$NOME|" >> "$RESULTADOS"
+      continue
+    fi
+  fi
+
+  if [ -f "$VDIR/mutacao.json" ]; then
+    if ! node "$AQUI/mutations.mjs" apply "$REPO" "$VDIR/mutacao.json" "$LOGS/backups" > "$LOGS/$NOME.mutation.log" 2>&1; then
+      echo "$PROG ... FALHA AO APLICAR MUTACAO (veja $LOGS/$NOME.mutation.log)"
+      cat "$LOGS/$NOME.mutation.log" >&2
+      desfazer
+      echo "sem o arquivo|$NOME|" >> "$RESULTADOS"
+      continue
+    fi
   fi
 
   INICIO=$SECONDS
@@ -271,6 +288,7 @@ if grep -qv '^barrada|' "$RESULTADOS"; then
   SAIDA=1
 fi
 [ "$LIMPO" -eq 1 ] || SAIDA=1
+[ "$FALHA_RESTAURACAO" -eq 0 ] || SAIDA=1
 if [ "$SAIDA" -eq 0 ]; then
   echo "Resultado: todas as violacoes foram barradas."
 fi

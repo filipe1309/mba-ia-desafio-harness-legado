@@ -1,9 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { cleanDatabase, prisma } from './helpers'
-import { ticketRepository } from '../../src/repositories/ticket-repository'
-import { replyRepository } from '../../src/repositories/reply-repository'
-import { attachmentRepository } from '../../src/repositories/attachment-repository'
-import { userRepository } from '../../src/repositories/user-repository'
+import { attachmentRepository, cleanDatabase, prisma, replyRepository, ticketRepository, userRepository } from './helpers'
 
 describe('PrismaTicketRepository', () => {
   let customerId: string
