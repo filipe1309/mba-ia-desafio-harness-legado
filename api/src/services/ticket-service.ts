@@ -1,11 +1,13 @@
 import { z } from 'zod'
-import { HttpError } from '../http/errors'
+import { ApplicationError } from '../domain/application-error'
 import { CurrentUser, Ticket, TICKET_STATUSES, TicketStatus } from '../domain/ticket'
-import { TicketRepository } from '../repositories/ticket-repository'
+import { TicketDetails, TicketRepository } from '../repositories/ticket-repository'
 import { ReplyRepository } from '../repositories/reply-repository'
 import { notifyAssignee } from './notification-service'
 
-export const PAGE_SIZE = 20
+export { formatTicketRef } from '../domain/ticket-formatter'
+
+const PAGE_SIZE = 20
 
 const createTicketSchema = z.object({
   title: z.string().trim().min(3, 'Título deve ter entre 3 e 120 caracteres').max(120, 'Título deve ter entre 3 e 120 caracteres'),
@@ -20,17 +22,6 @@ const replySchema = z.object({
   body: z.string().trim().min(1, 'A resposta não pode ser vazia').max(5000, 'A resposta pode ter no máximo 5000 caracteres'),
 })
 
-export function formatTicketRef(ticket: { id: string; title: string }) {
-  return `#${ticket.id.slice(0, 8)} (${ticket.title})`
-}
-
-const SLA_HOURS = { urgent: 4, high: 8, medium: 24, low: 72 }
-
-export function calculateSlaDeadline(ticket: Pick<Ticket, 'createdAt' | 'priority'>) {
-  const hours = SLA_HOURS[ticket.priority || 'medium']
-  return new Date(ticket.createdAt.getTime() + hours * 60 * 60 * 1000)
-}
-
 export class TicketService {
   constructor(
     private tickets: TicketRepository,
@@ -39,11 +30,11 @@ export class TicketService {
 
   async create(user: CurrentUser, input: unknown) {
     if (user.role !== 'customer') {
-      throw new HttpError(403, 'forbidden', 'Só clientes podem abrir chamados')
+      throw new ApplicationError('forbidden', 'Só clientes podem abrir chamados')
     }
     const parsed = createTicketSchema.safeParse(input)
     if (!parsed.success) {
-      throw new HttpError(422, 'validation_error', parsed.error.issues[0].message)
+      throw new ApplicationError('validation_error', parsed.error.issues[0].message)
     }
     return this.tickets.create({ ...parsed.data, customerId: user.id })
   }
@@ -52,7 +43,7 @@ export class TicketService {
     let status: TicketStatus | undefined
     if (query.status) {
       if (!TICKET_STATUSES.includes(query.status as TicketStatus)) {
-        throw new HttpError(422, 'validation_error', 'Status inválido')
+        throw new ApplicationError('validation_error', 'Status inválido')
       }
       status = query.status as TicketStatus
     }
@@ -65,23 +56,25 @@ export class TicketService {
   async getById(user: CurrentUser, id: string): Promise<Ticket> {
     const ticket = await this.tickets.findById(id)
     if (!ticket || (user.role === 'customer' && ticket.customerId !== user.id)) {
-      throw new HttpError(404, 'not_found', 'Chamado não encontrado')
+      throw new ApplicationError('not_found', 'Chamado não encontrado')
     }
     return ticket
   }
 
-  async getDetails(user: CurrentUser, id: string) {
+  async getDetails(user: CurrentUser, id: string): Promise<TicketDetails> {
     await this.getById(user, id)
-    return this.tickets.findByIdWithDetails(id)
+    const details = await this.tickets.findByIdWithDetails(id)
+    if (!details) throw new ApplicationError('not_found', 'Chamado não encontrado')
+    return details
   }
 
   async assign(user: CurrentUser, id: string) {
     if (user.role === 'customer') {
-      throw new HttpError(403, 'forbidden', 'Só atendentes e admins assumem chamados')
+      throw new ApplicationError('forbidden', 'Só atendentes e admins assumem chamados')
     }
     const ticket = await this.getById(user, id)
     if (ticket.status === 'resolved') {
-      throw new HttpError(409, 'invalid_transition', 'Chamado resolvido não pode ser assumido')
+      throw new ApplicationError('invalid_transition', 'Chamado resolvido não pode ser assumido')
     }
     const updated = await this.tickets.update(id, { status: 'in_progress', assigneeId: user.id })
     notifyAssignee(updated, user.id)
@@ -90,14 +83,14 @@ export class TicketService {
 
   async resolve(user: CurrentUser, id: string) {
     if (user.role === 'customer') {
-      throw new HttpError(403, 'forbidden', 'Só atendentes e admins resolvem chamados')
+      throw new ApplicationError('forbidden', 'Só atendentes e admins resolvem chamados')
     }
     const ticket = await this.getById(user, id)
     if (user.role !== 'admin' && ticket.assigneeId !== user.id) {
-      throw new HttpError(403, 'forbidden', 'Só quem assumiu o chamado pode resolver')
+      throw new ApplicationError('forbidden', 'Só quem assumiu o chamado pode resolver')
     }
     if (ticket.status !== 'in_progress') {
-      throw new HttpError(409, 'invalid_transition', 'Só chamado em andamento pode ser resolvido')
+      throw new ApplicationError('invalid_transition', 'Só chamado em andamento pode ser resolvido')
     }
     return this.tickets.update(id, { status: 'resolved' })
   }
@@ -106,7 +99,7 @@ export class TicketService {
     const ticket = await this.getById(user, id)
     const parsed = replySchema.safeParse(input)
     if (!parsed.success) {
-      throw new HttpError(422, 'validation_error', parsed.error.issues[0].message)
+      throw new ApplicationError('validation_error', parsed.error.issues[0].message)
     }
     const reply = await this.replies.create({ ticketId: id, authorId: user.id, body: parsed.data.body })
     if (user.role === 'customer' && ticket.status === 'resolved') {

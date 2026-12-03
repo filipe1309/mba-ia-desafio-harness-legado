@@ -1,0 +1,5 @@
+{
+  "file": "api/src/seed/run-seed.ts",
+  "replace": "if (!existing) {\n      await queries.createUser(",
+  "with": "if (true) {\n      await queries.createUser("
+}

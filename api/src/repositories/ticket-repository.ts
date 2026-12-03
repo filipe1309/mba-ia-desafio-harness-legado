@@ -1,4 +1,4 @@
-import { prisma } from './prisma'
+import { Prisma, PrismaClient } from '@prisma/client'
 import { Ticket, TicketStatus } from '../domain/ticket'
 
 export type TicketFilter = {
@@ -8,25 +8,34 @@ export type TicketFilter = {
 
 export type TicketUpdate = Partial<Pick<Ticket, 'status' | 'assigneeId' | 'category' | 'priority' | 'triageStatus'>>
 
+export type TicketDetails = Prisma.TicketGetPayload<{
+  include: {
+    replies: { include: { author: { select: { id: true; name: true; role: true } } } }
+    attachments: true
+  }
+}>
+
 export interface TicketRepository {
   create(data: { title: string; description: string; customerId: string }): Promise<Ticket>
   findById(id: string): Promise<Ticket | null>
-  findByIdWithDetails(id: string): Promise<any | null>
+  findByIdWithDetails(id: string): Promise<TicketDetails | null>
   list(filter: TicketFilter, page: number, pageSize: number): Promise<{ items: Ticket[]; total: number }>
   update(id: string, data: TicketUpdate): Promise<Ticket>
 }
 
 export class PrismaTicketRepository implements TicketRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
   create(data: { title: string; description: string; customerId: string }) {
-    return prisma.ticket.create({ data })
+    return this.prisma.ticket.create({ data })
   }
 
   findById(id: string) {
-    return prisma.ticket.findUnique({ where: { id } })
+    return this.prisma.ticket.findUnique({ where: { id } })
   }
 
   findByIdWithDetails(id: string) {
-    return prisma.ticket.findUnique({
+    return this.prisma.ticket.findUnique({
       where: { id },
       include: {
         replies: {
@@ -39,24 +48,22 @@ export class PrismaTicketRepository implements TicketRepository {
   }
 
   async list(filter: TicketFilter, page: number, pageSize: number) {
-    const where: any = {}
+    const where: Prisma.TicketWhereInput = {}
     if (filter.customerId) where.customerId = filter.customerId
     if (filter.status) where.status = filter.status
     const [items, total] = await Promise.all([
-      prisma.ticket.findMany({
+      this.prisma.ticket.findMany({
         where,
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
-      prisma.ticket.count({ where }),
+      this.prisma.ticket.count({ where }),
     ])
     return { items, total }
   }
 
   update(id: string, data: TicketUpdate) {
-    return prisma.ticket.update({ where: { id }, data })
+    return this.prisma.ticket.update({ where: { id }, data })
   }
 }
-
-export const ticketRepository = new PrismaTicketRepository()

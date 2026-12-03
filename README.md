@@ -1,99 +1,93 @@
 # Balcão
 
-Central de chamados. Clientes abrem chamados, uma IA faz a triagem (categoria e prioridade) em segundo plano, atendentes assumem, respondem e resolvem, e o admin acompanha as estatísticas.
+Central de chamados: clientes abrem chamados, a IA faz triagem em segundo plano, atendentes respondem e resolvem, e o admin acompanha estatísticas.
 
-- `api/`: API em Express + Prisma e o worker de triagem.
-- `web/`: front em React + Vite.
+- API: Express + Prisma; o worker de triagem é um processo separado.
+- Web: React + Vite.
 - `blackbox/`: testes caixa-preta da API.
 
-## Pré-requisitos
+## Como rodar
 
-- Node.js 22 ou superior
-- Docker com `docker compose`
+Requisitos: Node.js 22 ou superior e Docker com `docker compose`. O fluxo implementado é por cópia, com Postgres, API, worker e web isolados e portas públicas efêmeras em loopback.
 
-## Como subir
+Na raiz:
 
-Siga os passos na ordem. Cada parte roda em um terminal separado.
-
-**1.** Na raiz do projeto, suba o banco (Postgres 16 na porta 5432, banco `balcao`, usuário e senha `balcao`):
-
-```bash
-docker compose up -d
+```sh
+node scripts/env/up.mjs
 ```
 
-**2.** Instale as dependências da API e crie o `.env`:
+Use as URLs e o caminho de anexos impressos pelo comando. Para encerrar sem apagar os dados:
 
-```bash
-cd api && npm install && cp .env.example .env
+```sh
+node scripts/env/down.mjs
 ```
 
-**3.** Ainda dentro de `api/`, rode as migrations e a seed:
+O comando de encerramento preserva volume e anexos. Não mate processos por porta, não pare serviços Docker alheios e não use `docker compose down -v`. A porta 5432 não é publicada pelo Compose deste harness. Duas cópias simultâneas passaram health, login pelo front e a suíte oficial independente do repositório base (51 testes em cada API). O chamado de teste foi triado como Financeiro/Urgente em menos de 15 segundos; o anexo ficou somente no diretório da cópia que o recebeu, e a outra cópia não exibiu o chamado novo. Consulte [ambiente](docs/ambiente.md) para os detalhes e limites do ensaio.
 
-```bash
-npx prisma migrate deploy && npm run seed
-```
-
-**4.** Ainda dentro de `api/`, suba a API (porta 4000):
-
-```bash
-npm run dev
-```
-
-**5.** Em outro terminal, a partir da raiz, suba o worker de triagem:
-
-```bash
-cd api && npm run worker
-```
-
-**6.** Em outro terminal, a partir da raiz, suba o front (porta 5173):
-
-```bash
-cd web && npm install && npm run dev
-```
-
-Abra http://localhost:5173.
-
-## Contas da seed
+## Contas
 
 | Papel | E-mail | Senha |
-|---|---|---|
-| admin | `admin@balcao.dev` | `Admin@123` |
-| atendente | `agente@balcao.dev` | `Agente@123` |
-| cliente | `cliente@balcao.dev` | `Cliente@123` |
+| --- | --- | --- |
+| Admin | `admin@balcao.dev` | `Admin@123` |
+| Atendente | `agente@balcao.dev` | `Agente@123` |
+| Cliente | `cliente@balcao.dev` | `Cliente@123` |
 
-## IA
+O Compose usa `AI_MODE=fake`; não precisa de chave OpenAI. A configuração da API também reconhece modo OpenAI, que exige `OPENAI_API_KEY`, mas o fluxo local documentado mantém o modo fake.
 
-Por padrão a API usa o modo fake (`AI_MODE=fake` no `.env`), que classifica os chamados por palavras-chave e não precisa de chave nenhuma. Para usar a OpenAI, coloque `AI_MODE=openai` e preencha `OPENAI_API_KEY`.
+## Gates e verificações
 
-## Testes
+O comando agregado é:
 
-**Unitários**, dentro de `api/` (não precisam de banco):
-
-```bash
-npm test
+```sh
+npm run gates
 ```
 
-**Integração**, dentro de `api/`. Eles usam um banco separado, `balcao_test`, que precisa ser criado e migrado na mão antes da primeira vez. Com o banco do passo 1 no ar, a partir da raiz:
+| Regra | Ferramenta/verificação |
+| --- | --- |
+| G1 | TypeScript (`tsc --noEmit`) para API e web. |
+| G2 | ESLint + typescript-eslint: erros, warnings, `any` explícito e variáveis/imports sem uso. |
+| G3 | Vitest: testes unitários da API sem banco nem chave OpenAI. |
+| G4–G8 | Analisador AST TypeScript do harness para fronteiras de HTTP, ambiente, serviços, OpenAI e web/API. |
+| G9 | dependency-cruiser e resolução TypeScript para ciclos, incluindo type-only e fontes órfãs. |
+| G10 | Knip para arquivos, exports (inclusive tipos) e dependências não usadas. |
+| G11 | Analisador AST TypeScript do harness para URLs locais absolutas fixas e diretório global legado de anexos. |
+| G12 | Vitest executando a rotina real da seed contra adaptador persistente em memória. |
 
-```bash
-docker compose exec db psql -U balcao -c "CREATE DATABASE balcao_test"
-cd api
-DATABASE_URL=postgresql://balcao:balcao@localhost:5432/balcao_test npx prisma migrate deploy
-npm run test:integration
+G11 protege contra configuração fixa de endereço/armazenamento por cópia; G12 protege a idempotência e a preservação de dados da seed. Em um clone limpo, com gates verdes, rode cada exemplo separadamente para aplicar a violação, conferir o gate e restaurar os arquivos:
+
+```sh
+bash kit-gates/verificar.sh . "npm run gates" G11
+bash kit-gates/verificar.sh . "npm run gates" G12
 ```
 
-**Caixa-preta**, com a API e o worker no ar (passos 4 e 5), a partir da raiz:
+Estado verificado em 2026-12-03, Node 22.14.0: runner G1–G12 com zero findings; 131 testes combinados de `scripts/gates` e `scripts/env` passaram. O kit foi reexecutado serialmente: 21/21 fixtures barradas, baseline verde, sem puladas e clone restaurado limpo. Para preservar a branch sem criar commits, os verificadores corrigidos foram importados externamente com a raiz do clone explícita. A suíte oficial independente passou historicamente 51/51 contra cada uma das duas cópias; runtime não foi reexecutado nesta rodada. Para método e limites, veja [gates](docs/gates.md).
 
-```bash
-cd blackbox && npm install && npm test
-```
+## Arquitetura
 
-## Problemas comuns
+HTTP adapta protocolo e injeta serviços compostos; serviços não dependem de Express/Multer nem de módulos HTTP. O navegador usa `/api` via proxy Vite; repositórios Prisma e integração de IA ficam na API, e o worker fica separado. A seed é transacional e idempotente por chaves naturais, com advisory transaction lock no adaptador Prisma. Não houve alteração de schema ou migrations. O diagrama e as fronteiras estão em [arquitetura](docs/arquitetura.md).
 
-- **Porta 4000 ocupada**: tem outra API rodando. Descubra o processo com `lsof -i :4000` e mate com `kill -9 <pid>`.
-- **Porta 5173 ocupada**: o Vite não troca de porta sozinho. Mate o processo que está nela, do mesmo jeito.
-- **Porta 5432 ocupada**: provavelmente tem um Postgres instalado na máquina. Pare ele (`sudo service postgresql stop`) antes do passo 1.
-- **A seed falha com "Unique constraint failed"**: a seed já rodou nesse banco. Para começar do zero, rode `docker compose down -v` e volte ao passo 1.
-- **Chamado fica "Em triagem" para sempre**: o worker não está rodando. Veja o passo 5.
-- **Erro de CORS no navegador**: abra o front em `http://localhost:5173`, e não em `127.0.0.1`.
-- **Os anexos sumiram**: eles ficam em `/tmp/balcao/uploads`, que é apagado quando a máquina reinicia.
+## Decisões e limites
+
+- URLs do browser são relativas e o proxy é configurado no processo Vite.
+- API, worker, banco e web são serviços distintos; o worker possui health interno não publicado no host.
+- `down` preserva banco e anexos; a identidade dos recursos decorre do caminho real da cópia.
+- Cada cópia tem projeto, rede, volume Postgres, portas loopback, diretório de uploads e worker próprios, validados por labels de ownership.
+- As violações legadas foram corrigidas no código: composição/repositórios fora de HTTP, serviços sem dependências HTTP, leitura de ambiente centralizada, integração OpenAI confinada, fronteira web/API e imports cíclicos/dead code eliminados.
+- A documentação de agentes usa `AGENTS.md` como índice curto; `CLAUDE.md` apenas aponta para ele e detalhes foram divididos em guias por assunto.
+- `legacy-sla.ts` foi removido com autorização; Axios foi removido por não estar em uso.
+- O contrato HTTP e o schema Prisma/migrations não foram alterados.
+- Hook de commit versionado e instalado automaticamente na subida; commit limpo foi permitido e commits de teste com erro de tipo e variável sem uso foram bloqueados no clone isolado.
+- O blackbox oficial obtido em clone independente passou em A e B (51 testes por cópia). O fluxo de browser validou criação, triagem e upload em cópias isoladas, inclusive em uma worktree Git real. Essas são evidências históricas. A revisão atual corrigiu lacunas em G4–G9 e G10 e revalidou o kit com 21/21 fixtures; o aceite final de runtime permanece separado.
+
+## Incidentes
+
+Consulte o [registro de incidentes](docs/incidentes.md), que documenta três falhas observadas, suas prevenções e o hash verificável do commit que as implementa.
+
+## Documentação do harness
+
+- [Ambiente local](docs/ambiente.md)
+- [Arquitetura](docs/arquitetura.md)
+- [Gates e kit](docs/gates.md)
+- [Incidentes](docs/incidentes.md)
+- [Plano, fases e checkpoints](docs/plano-harness.md)
+- [Baseline original, sem reclassificação](docs/baseline-harness.md)
