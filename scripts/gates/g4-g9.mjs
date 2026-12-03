@@ -373,6 +373,7 @@ function isNodeModuleRequireFunctionExpression(expression, checker) {
 function isRequireFunctionExpression(expression, checker, activeSymbols = new Set()) {
   const callee = unwrapExpression(expression)
   if (isNodeModuleRequireFunctionExpression(callee, checker)) return true
+  if (ts.isCallExpression(callee) && isCreateRequireCall(callee.expression, checker, activeSymbols)) return true
   if (isModuleLoaderBindCall(callee, checker)) return true
   if (!ts.isIdentifier(callee)) return false
   if (callee.text === 'require' && !isShadowedRequire(callee, checker)) return true
@@ -393,10 +394,10 @@ function isRequireFunctionBinding(symbol, checker, activeSymbols = new Set()) {
   return isRequireFunctionExpression(initializer, checker, next)
 }
 
-function isNodeModuleRequireCall(expression, checker) {
+function isNodeModuleRequireCall(expression, checker, activeSymbols = new Set()) {
   const call = unwrapExpression(expression)
-  if (!ts.isCallExpression(call) || call.arguments.length === 0
-    || !isRequireFunctionExpression(call.expression, checker)) return false
+  if (!call || !ts.isCallExpression(call) || call.arguments.length === 0
+    || !isRequireFunctionExpression(call.expression, checker, activeSymbols)) return false
   return ['node:module', 'module'].includes(staticStringExpression(call.arguments[0], checker))
 }
 
@@ -412,7 +413,7 @@ function importedCreateRequire(symbol, checker, activeSymbols = new Set()) {
     if (ts.isBindingElement(declaration)) {
       const variable = declaredVariableInitializer(symbol)
       return bindingPropertyName(declaration, checker) === 'createRequire'
-        && isNodeModuleRequireCall(variable?.initializer, checker)
+        && isNodeModuleRequireCall(variable?.initializer, checker, next)
     }
     const variable = declaredVariableInitializer(symbol)
     const initializer = variable?.initializer && unwrapExpression(variable.initializer)
@@ -432,20 +433,20 @@ function moduleNamespaceImport(symbol, checker, activeSymbols = new Set()) {
     const variable = declaredVariableInitializer(symbol)
     const initializer = variable?.initializer && unwrapExpression(variable.initializer)
     if (!isConstVariable(variable) || !initializer) return false
-    if (isNodeModuleRequireCall(initializer, checker)) return true
+    if (isNodeModuleRequireCall(initializer, checker, next)) return true
     return ts.isIdentifier(initializer)
       && moduleNamespaceImport(checker?.getSymbolAtLocation(initializer), checker, next)
   })
 }
 
-function isCreateRequireCall(expression, checker) {
+function isCreateRequireCall(expression, checker, activeSymbols = new Set()) {
   const callee = unwrapExpression(expression)
   if (ts.isIdentifier(callee)) {
-    return importedCreateRequire(checker?.getSymbolAtLocation(callee), checker)
+    return importedCreateRequire(checker?.getSymbolAtLocation(callee), checker, activeSymbols)
   }
   if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'createRequire'
     && ts.isIdentifier(callee.expression)) {
-    return moduleNamespaceImport(checker?.getSymbolAtLocation(callee.expression), checker)
+    return moduleNamespaceImport(checker?.getSymbolAtLocation(callee.expression), checker, activeSymbols)
   }
   return false
 }
@@ -571,7 +572,7 @@ export function parseDependencyCruiserOutput(output) {
   return report
 }
 
-async function collectSourceFiles(directory) {
+async function collectSourceFiles(directory, sourceDirectory) {
   const results = []
   const visit = async (currentDirectory) => {
     let entries
@@ -583,8 +584,9 @@ async function collectSourceFiles(directory) {
     }
     entries.sort((left, right) => left.name.localeCompare(right.name))
     for (const entry of entries) {
-      if (entry.isDirectory() && ['.git', 'dist', 'node_modules'].includes(entry.name)) continue
       const fullPath = path.join(currentDirectory, entry.name)
+      if (entry.isDirectory() && !isWithin(fullPath, sourceDirectory)
+        && ['.git', 'dist', 'node_modules'].includes(entry.name)) continue
       if (entry.isDirectory()) {
         await visit(fullPath)
       } else if (entry.isFile() && sourceExtensions.has(path.extname(entry.name))) {
@@ -754,15 +756,9 @@ function buildProjectGraph(project, rootDir, files, program, compilerOptions, di
         }
       }
 
-      if (project.name === 'api' && packageName === 'openai' && !isWithin(filePath, path.join(rootDir, 'api/src/integrations'))) {
-        diagnostics.push(diagnostic('G7', rootDir, filePath, 'The openai package may only be imported under api/src/integrations.', {
-          line: reference.line,
-          dependency: packageName,
-        }))
-      }
-
-      if (project.name === 'api' && isWithin(filePath, path.join(rootDir, 'api/src/integrations')) === false
-        && resolvedAbsolute && /(?:^|\/)node_modules\/openai(?:\/|$)/.test(resolvedAbsolute.replaceAll('\\', '/'))) {
+      const importsOpenAI = packageName === 'openai'
+        || (resolvedAbsolute && /(?:^|\/)node_modules\/openai(?:\/|$)/.test(resolvedAbsolute.replaceAll('\\', '/')))
+      if (importsOpenAI && !isWithin(filePath, path.join(rootDir, 'api/src/integrations'))) {
         diagnostics.push(diagnostic('G7', rootDir, filePath, 'The openai package may only be imported under api/src/integrations.', {
           line: reference.line,
           dependency: 'openai',
@@ -1059,7 +1055,7 @@ export async function runG4G9({ rootDir, runCommand }) {
     const scanDirectory = path.join(absoluteRoot, project.scan)
     let files
     try {
-      files = await collectSourceFiles(scanDirectory)
+      files = await collectSourceFiles(scanDirectory, sourceDirectory)
     } catch (error) {
       diagnostics.push(diagnostic('G9', absoluteRoot, scanDirectory, `Source discovery failed: ${error.message}`))
       continue

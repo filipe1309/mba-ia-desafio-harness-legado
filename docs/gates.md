@@ -23,6 +23,12 @@ G11 analisa AST/literais, templates e concatenações estáticas nos sources de 
 
 G12 chama Vitest para o teste de `runSeed` e exige que as asserções contratuais específicas sejam executadas e passem. O adaptador em memória exercita a rotina real sem depender de Postgres. Isso não substitui uma execução da seed em um Postgres real.
 
+## Correções da revisão da PR
+
+Em 2026-12-03, três regressões reproduziram as lacunas apontadas na revisão antes de corrigir o analisador: diretórios aninhados com nomes de artefatos fora da descoberta de G4–G9; chamadas imediatas de `createRequire()` sem referência ao módulo carregado; e imports de OpenAI no web sem G7. Os testes passaram após as correções, cobrindo ciclos de tipos, alvos opacos, funções locais homônimas, imports de tipos e configurações do web. A exclusão por nome de diretório (`dist`, `node_modules` e `.git`) agora se aplica apenas fora das raízes de source, preservados os demais limites de descoberta.
+
+Uma quarta regressão reproduziu arquivo morto sob `src/dist/` não reportado por G10 quando o caminho era ignorado pelo Git. O Knip agora executa com `--no-gitignore`, mantendo os padrões de projeto explícitos. A revisão também reproduziu e corrigiu exceção em parâmetro desestruturado homônimo e recursão em binding autorreferente de loader. As regressões e controles de robustez fazem parte dos 131 testes de gates/ambiente que passaram em Node 22.14.0. Isso não afirma cobertura de toda forma possível de violação nem substitui o aceite de runtime.
+
 ## Comandos de validação registrados
 
 ```sh
@@ -41,7 +47,11 @@ Resultados verificados para Node 22.14.0: `npm run gates` passou com 12 regras e
 
 O kit planta uma violação por vez, roda o comando de gates e exige que a regra e o caminho apareçam juntos na saída. A fixture G12 usa `mutacao.json` para alterar temporariamente a implementação alvo. O helper guarda backup fora do repositório, restaura o conteúdo e recusa sobrescrever o arquivo se ele tiver sido alterado concorrentemente. A fixture G12 tem restauração também nos sinais INT/TERM.
 
-Os testes do helper de mutação e da CLI passaram. A última revalidação serial registrada foi executada em clone isolado com baseline verde: 21/21 fixtures barradas, nenhuma pulada, e árvore limpa após restauração; ela antecede as correções finais de G11/kit e não é evidência da versão atual. Repita em clone limpo e isolado; não rode o kit em paralelo com outra operação que modifique o mesmo checkout nem edite o clone durante a execução. A trava serializa somente execuções do kit: não coordena com editores ou outros processos, e Node não oferece operações portáveis de filesystem que tornem a validação de symlinks e a restauração condicionada ao hash indivisíveis contra escritores externos concorrentes. Esse risco residual é mitigado operacionalmente pelo clone descartável e pela proibição de escritores concorrentes; a trava não deve ser interpretada como isolamento contra eles.
+Em 2026-12-03, após as correções da revisão, a execução serial passou com baseline verde e 21/21 fixtures barradas, nenhuma pulada, código 0 e clone limpo após restauração. O clone descartável foi criado do HEAD da PR; suas dependências foram instaladas com `npm ci` na raiz/API/web e o cliente gerado explicitamente com `node api/node_modules/prisma/build/index.js generate --schema api/prisma/schema.prisma`. A primeira tentativa sem essa geração teve baseline inválida e foi descartada.
+
+Para testar as correções ainda não commitadas sem criar commits nem mascarar alterações, o comando fornecido ao kit importou `runAllGates` e `formatDiagnostics` da árvore corrigida, passando `rootDir: process.cwd()` para apontar todos os alvos de verificação ao clone. As ferramentas raiz vieram da árvore corrigida; TypeScript/ESLint executaram no clone e os testes Vitest vieram da API do clone. O comando devolveu código não zero conforme os findings. Isso valida os verificadores corrigidos contra mutações isoladas, não uma publicação das alterações. Após commit autorizado, a reprodução usual continua sendo `bash kit-gates/verificar.sh . "npm run gates"` em clone limpo.
+
+Não rode o kit em paralelo com outra operação que modifique o mesmo checkout nem edite o clone durante a execução. A trava serializa somente execuções do kit: não coordena com editores ou outros processos, e Node não oferece operações portáveis de filesystem que tornem a validação de symlinks e a restauração condicionada ao hash indivisíveis contra escritores externos concorrentes. Esse risco residual é mitigado operacionalmente pelo clone descartável e pela proibição de escritores concorrentes; a trava não deve ser interpretada como isolamento contra eles.
 
 ## Limites de evidência
 

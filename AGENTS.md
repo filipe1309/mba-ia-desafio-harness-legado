@@ -5,7 +5,7 @@
 - Branch atual: `feature/balcao-legacy`; não trocar, fazer pull, commit, merge ou push sem autorização.
 - Gates disponíveis: `npm run gates` (G1–G12). Ciclo de vida implementado: `node scripts/env/up.mjs` e `node scripts/env/down.mjs`.
 - Docker foi validado em duas cópias simultâneas; o hook versionado roda `npm run gates` e bloqueou commits de teste com erro de tipo e variável sem uso.
-- Kit de violações: execução histórica em clone limpo passou 21/21 sob Node 22.14.0, mas antecede as correções finais de G11/kit; reexecutar serialmente em clone limpo antes de considerar fechado. A suíte oficial passou 51/51 em cada cópia; fluxo de UI, isolamento em worktree e upload também foram verificados. Restam revalidação do kit, auditoria final e publicação no fork.
+- Kit de violações: revalidado em 2026-12-03, 21/21 sob Node 22.14.0, baseline verde e clone restaurado limpo, usando os verificadores corrigidos da PR com raiz explícita para o clone. Testes do harness: 131/131. A suíte oficial passou historicamente 51/51 em cada cópia; fluxo de UI, isolamento em worktree e upload também foram verificados. Restam aceite final de runtime e publicação na main autorizada.
 - Não tocar processos/containers alheios nem tentar liberar a porta 5432. Nunca usar `docker compose down -v`, limpeza global ou apagar alterações que não foram criadas por esta tarefa.
 - Não alterar contrato HTTP, schema/migrations ou arquivos fora do ownership autorizado.
 

@@ -1,6 +1,8 @@
 # Plano do harness local — implementação e status em 2026-12-01
 
-> Para agentes executores: executar este plano por tarefas, usando subagents para todo trabalho independente. Aplicar o fluxo de desenvolvimento por subagents ou execução de planos com checkpoints. Não iniciar ondas dependentes antes da aprovação do checkpoint anterior.
+> Atualização em 2026-12-03: as recomendações da revisão da PR foram aplicadas sem commit/push/merge. G4–G9 agora examinam diretórios homônimos de artefatos dentro dos sources, reconhecem `createRequire()` imediato e aplicam G7 também ao web; G10 não usa o gitignore. Regressões e robustez de bindings passaram, totalizando 131/131 testes de gates/ambiente e G1–G12 sem findings. Kit revalidado serialmente: baseline verde, 21/21 barradas, sem puladas, clone restaurado limpo e código 0. Para testar alterações não commitadas, o runner corrigido foi importado externamente com raiz explícita para o clone; método em [gates.md](gates.md). Isso encerra a pendência de revalidação dos verificadores descrita no retrato histórico abaixo, não o aceite final de runtime nem a publicação autorizada na main.
+
+Para agentes executores: executar este plano por tarefas, usando subagents para todo trabalho independente. Aplicar o fluxo de desenvolvimento por subagents ou execução de planos com checkpoints. Não iniciar ondas dependentes antes da aprovação do checkpoint anterior.
 
 **Objetivo:** cumprir integralmente o [enunciado](../ENUNCIADO.md), preservando o contrato HTTP e permitindo desenvolvimento paralelo em cópias isoladas.
 

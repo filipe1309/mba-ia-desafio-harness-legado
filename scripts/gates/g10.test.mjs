@@ -227,6 +227,23 @@ test('real Knip CLI reports dead files and unused exports in a temporary project
   )), JSON.stringify(diagnostics))
 })
 
+test('real Knip reports unused sources even when nested paths match gitignore', async (t) => {
+  const rootDir = await temporaryDirectory(t)
+  await writeFixture(rootDir, {
+    apiFiles: {
+      'src/main.ts': 'export {}\n',
+      'src/dist/abandoned.ts': 'export const abandoned = true\n',
+    },
+  })
+  await writeFile(path.join(rootDir, '.gitignore'), 'dist\n')
+
+  const diagnostics = await runG10({ rootDir, runCommand: realRunCommand })
+
+  assert.ok(diagnostics.some(({ file, message }) => (
+    file === 'api/src/dist/abandoned.ts' && message.includes('Unused file')
+  )), JSON.stringify(diagnostics))
+})
+
 test('real Knip detects a manifest-only dependency without installing it', async (t) => {
   const rootDir = await temporaryDirectory(t)
   await writeFixture(rootDir, {

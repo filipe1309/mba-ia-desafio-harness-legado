@@ -60,7 +60,7 @@ bash kit-gates/verificar.sh . "npm run gates" G11
 bash kit-gates/verificar.sh . "npm run gates" G12
 ```
 
-Estado verificado em Node 22.14.0: runner G1–G12 com zero findings; 126 testes combinados de `scripts/gates` e `scripts/env` passaram. A execução anterior do kit em clone limpo barrou 21/21 fixtures, sem puladas e com árvore limpa; ela antecede as correções finais de G11/kit e a revalidação atual está pendente. A suíte oficial independente do repositório base passou 51/51 contra cada uma das duas cópias. Para limites e estado atual das verificações, veja [gates](docs/gates.md).
+Estado verificado em 2026-12-03, Node 22.14.0: runner G1–G12 com zero findings; 131 testes combinados de `scripts/gates` e `scripts/env` passaram. O kit foi reexecutado serialmente: 21/21 fixtures barradas, baseline verde, sem puladas e clone restaurado limpo. Para preservar a branch sem criar commits, os verificadores corrigidos foram importados externamente com a raiz do clone explícita. A suíte oficial independente passou historicamente 51/51 contra cada uma das duas cópias; runtime não foi reexecutado nesta rodada. Para método e limites, veja [gates](docs/gates.md).
 
 ## Arquitetura
 
@@ -77,7 +77,7 @@ HTTP adapta protocolo e injeta serviços compostos; serviços não dependem de E
 - `legacy-sla.ts` foi removido com autorização; Axios foi removido por não estar em uso.
 - O contrato HTTP e o schema Prisma/migrations não foram alterados.
 - Hook de commit versionado e instalado automaticamente na subida; commit limpo foi permitido e commits de teste com erro de tipo e variável sem uso foram bloqueados no clone isolado.
-- O blackbox oficial obtido em clone independente passou em A e B (51 testes por cópia). O fluxo de browser validou criação, triagem e upload em cópias isoladas, inclusive em uma worktree Git real. A última execução registrada do kit barrou 21/21 fixtures sem puladas e restaurou a árvore, mas antecede as correções finais; a nova revalidação ainda está pendente.
+- O blackbox oficial obtido em clone independente passou em A e B (51 testes por cópia). O fluxo de browser validou criação, triagem e upload em cópias isoladas, inclusive em uma worktree Git real. Essas são evidências históricas. A revisão atual corrigiu lacunas em G4–G9 e G10 e revalidou o kit com 21/21 fixtures; o aceite final de runtime permanece separado.
 
 ## Incidentes
 

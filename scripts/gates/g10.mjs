@@ -168,6 +168,7 @@ export async function runG10({ rootDir = repositoryRoot, runCommand } = {}) {
         knipEntrypoint,
         '--no-progress',
         '--no-config-hints',
+        '--no-gitignore',
         '--reporter', 'json',
         '--config', path.join(absoluteRootDir, 'knip.json'),
       ],

@@ -318,6 +318,135 @@ test('G9 detects conventional and type-only cycles in orphan source files and li
   }
 })
 
+test('G4-G9 scan every nested source directory while ignoring generated directories outside sources', async () => {
+  const files = { ...baseConfigs }
+  const expected = []
+  for (const project of ['api', 'web']) {
+    for (const directory of ['dist', 'node_modules', '.git']) {
+      const prefix = `${project}/src/${project === 'api' ? 'http/' : ''}${directory}`
+      files[`${prefix}/a.ts`] = [
+        "import type { B } from './b'",
+        project === 'api' ? 'export const setting = process.env.HOME' : 'export const setting = import.meta.env.MODE',
+        'export type A = { next: B }',
+        project === 'api' ? "import type { PrismaClient } from '@prisma/client'" : "import type OpenAI from 'openai'",
+      ].join('\n')
+      files[`${prefix}/b.ts`] = "import type { A } from './a'\nexport type B = { next: A }\n"
+      expected.push({ project, prefix })
+    }
+  }
+  files['web/dist/output.ts'] = 'export const setting = import.meta.env.MODE\n'
+  files['web/node_modules/dependency/index.ts'] = 'export const setting = process.env.HOME\n'
+  files['web/.git/internal.ts'] = "import type OpenAI from 'openai'\n"
+  const rootDir = await createFixture(files)
+
+  try {
+    const diagnostics = await analyze(rootDir)
+    for (const { project, prefix } of expected) {
+      for (const rule of ['G5', project === 'api' ? 'G4' : 'G7']) {
+        assert.ok(diagnosticsFor(diagnostics, rule).some(({ file }) => file === `${prefix}/a.ts`), `${rule}: ${prefix}`)
+      }
+      for (const name of ['a', 'b']) {
+        assert.ok(diagnosticsFor(diagnostics, 'G9').some(({ file, message }) => (
+          file === `${prefix}/${name}.ts` && message.includes('cycle members')
+        )), `G9: ${prefix}/${name}.ts`)
+      }
+    }
+    assert.ok(diagnostics.every(({ file }) => !/^web\/(dist|node_modules|\.git)\//.test(file)))
+  } finally {
+    await rm(rootDir, { recursive: true, force: true })
+  }
+})
+
+test('G4-G9 recognize immediately invoked createRequire loaders and reject opaque targets', async () => {
+  const rootDir = await createFixture({
+    ...baseConfigs,
+    'api/src/http/probe.ts': [
+      "import { createRequire as makeLoader } from 'node:module'",
+      "makeLoader(__filename)('@prisma/client')",
+      "import * as moduleApi from 'node:module'",
+      "moduleApi.createRequire(__filename)('../repositories/probe')",
+      'makeLoader(__filename)(getTarget())',
+      'function unrelated(createRequire: (name: string) => (target: string) => unknown) {',
+      "  return createRequire(__filename)('@prisma/client')",
+      '}',
+      'function destructured({ createRequire }: { createRequire: (name: string) => (target: string) => unknown }) {',
+      "  return createRequire(__filename)('@prisma/client')",
+      '}',
+    ].join('\n'),
+    'api/src/repositories/probe.ts': 'export const repository = {}\n',
+    'api/src/services/probe.ts': [
+      "import { createRequire } from 'node:module'",
+      "createRequire(__filename)('express')",
+      "createRequire(__filename)('multer')",
+      "createRequire(__filename)('../http/probe')",
+      "createRequire(__filename)('openai')",
+    ].join('\n'),
+    'web/src/probe.ts': [
+      "import { createRequire } from 'node:module'",
+      "createRequire('/tmp/probe.js')('../../api/src/repositories/probe')",
+      "createRequire('/tmp/probe.js')(getTarget())",
+    ].join('\n'),
+  })
+
+  try {
+    const diagnostics = await analyze(rootDir)
+    assert.deepEqual(diagnosticsFor(diagnostics, 'G4').map(({ line, dependency }) => [line, dependency]), [
+      [2, '@prisma/client'],
+      [4, 'api/src/repositories/probe.ts'],
+    ])
+    assert.ok(diagnosticsFor(diagnostics, 'G9').some(({ file, line, message }) => (
+      file === 'api/src/http/probe.ts' && line === 5 && message.includes('not statically resolvable')
+    )))
+    for (const dependency of ['express', 'multer', 'api/src/http/probe.ts']) {
+      assert.ok(diagnosticsFor(diagnostics, 'G6').some((item) => item.dependency === dependency), dependency)
+    }
+    assert.ok(diagnosticsFor(diagnostics, 'G7').some(({ file, line }) => file === 'api/src/services/probe.ts' && line === 5))
+    assert.deepEqual(diagnosticsFor(diagnostics, 'G8').map(({ line }) => line), [2, 3])
+    assert.equal(diagnostics.some(({ file, line }) => file === 'api/src/http/probe.ts' && line === 7), false)
+  } finally {
+    await rm(rootDir, { recursive: true, force: true })
+  }
+})
+
+test('G4-G9 terminate when an immediate loader has a self-referencing destructured binding', async () => {
+  const rootDir = await createFixture({
+    ...baseConfigs,
+    'api/src/http/self-reference.ts': "const { createRequire } = createRequire(__filename)('node:module')\n",
+  })
+
+  try {
+    await assert.doesNotReject(() => analyze(rootDir))
+  } finally {
+    await rm(rootDir, { recursive: true, force: true })
+  }
+})
+
+test('G7 rejects web OpenAI imports including types, configuration, and resolved package paths', async () => {
+  const rootDir = await createFixture({
+    ...baseConfigs,
+    'web/node_modules/openai/index.d.ts': 'export default class OpenAI {}\n',
+    'api/node_modules/openai/index.d.ts': 'export default class OpenAI {}\n',
+    'api/src/integrations/allowed.ts': "import type OpenAI from 'openai'\nexport type Client = OpenAI\n",
+    'web/src/probe.ts': [
+      "import type OpenAI from 'openai'",
+      "import type ResolvedClient from '../node_modules/openai'",
+      'export type Client = OpenAI | ResolvedClient',
+    ].join('\n'),
+    'web/vite.config.ts': "import type OpenAI from 'openai'\nexport type Client = OpenAI\n",
+  })
+
+  try {
+    const diagnostics = await analyze(rootDir)
+    assert.deepEqual(diagnosticsFor(diagnostics, 'G7').map(({ file, line, dependency }) => [file, line, dependency]), [
+      ['web/src/probe.ts', 1, 'openai'],
+      ['web/src/probe.ts', 2, 'openai'],
+      ['web/vite.config.ts', 1, 'openai'],
+    ])
+  } finally {
+    await rm(rootDir, { recursive: true, force: true })
+  }
+})
+
 test('G9 blocks parser and local module-resolution failures instead of approving', async () => {
   const rootDir = await createFixture({
     ...baseConfigs,
