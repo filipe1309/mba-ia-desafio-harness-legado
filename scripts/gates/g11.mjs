@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { lstat, readdir, readFile } from 'node:fs/promises'
 
 const require = createRequire(import.meta.url)
 const ts = require('typescript')
@@ -47,7 +47,7 @@ function sourceKind(filePath) {
   return ts.ScriptKind.TS
 }
 
-async function collectSourceFiles(directory, files = []) {
+async function collectSourceFiles(directory, files = [], sourceRoot = directory) {
   let entries
   try {
     entries = await readdir(directory, { withFileTypes: true })
@@ -58,8 +58,11 @@ async function collectSourceFiles(directory, files = []) {
   entries.sort((left, right) => left.name.localeCompare(right.name))
   for (const entry of entries) {
     const filePath = path.join(directory, entry.name)
+    if (entry.isSymbolicLink()) {
+      throw new Error(`G11 source symlink is not scanned: '${relativePosix(sourceRoot, filePath)}'.`)
+    }
     if (entry.isDirectory()) {
-      await collectSourceFiles(filePath, files)
+      await collectSourceFiles(filePath, files, sourceRoot)
     } else if (entry.isFile() && sourceExtensions.has(path.extname(entry.name).toLowerCase())) {
       files.push(filePath)
     }
@@ -114,7 +117,11 @@ function findFunctionScopedVarBinding(functionLike, name) {
 
 function findNearestBinding(node, name) {
   for (let current = node; current; current = current.parent) {
-    if (ts.isBlock(current) || ts.isSourceFile(current)) {
+    if (ts.isCaseBlock(current)) {
+      const statements = current.clauses.flatMap((clause) => clause.statements)
+      const binding = findBindingInStatements(statements, name)
+      if (binding) return binding
+    } else if (ts.isBlock(current) || ts.isSourceFile(current)) {
       const binding = findBindingInStatements(current.statements, name)
       if (binding) return binding
     } else if (ts.isFunctionLike(current)) {
@@ -134,7 +141,12 @@ function findNearestBinding(node, name) {
       && current.initializer && ts.isVariableDeclarationList(current.initializer)
     ) {
       const declaration = current.initializer.declarations.find((item) => bindingNameMatches(item.name, name))
-      if (declaration) return { declaration, isConst: false }
+      if (declaration) {
+        return {
+          declaration,
+          isConst: Boolean(current.initializer.flags & ts.NodeFlags.Const),
+        }
+      }
     }
   }
   return null
@@ -144,16 +156,53 @@ function evaluateStaticString(expression, resolveIdentifier) {
   if (ts.isStringLiteralLike(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) {
     return expression.text
   }
+  if (ts.isIdentifier(expression)) return resolveIdentifier(expression.text, expression)
+  if (ts.isParenthesizedExpression(expression)) {
+    return evaluateStaticString(expression.expression, resolveIdentifier)
+  }
+  if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = evaluateStaticString(expression.left, resolveIdentifier)
+    const right = evaluateStaticString(expression.right, resolveIdentifier)
+    return left === null || right === null ? null : left + right
+  }
   if (!ts.isTemplateExpression(expression)) return null
 
   let value = expression.head.text
   for (const span of expression.templateSpans) {
-    if (!ts.isIdentifier(span.expression)) return null
-    const resolved = resolveIdentifier(span.expression.text, span.expression)
+    const resolved = evaluateStaticString(span.expression, resolveIdentifier)
     if (resolved === null) return null
     value += resolved + span.literal.text
   }
   return value
+}
+
+async function inspectSourceDirectory(rootDir, relativePath) {
+  let currentPath = rootDir
+  let info
+  try {
+    info = await lstat(currentPath)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { kind: 'missing', path: relativePath }
+    throw error
+  }
+  if (info.isSymbolicLink()) return { kind: 'symlink', path: '.' }
+  if (!info.isDirectory()) return { kind: 'not-directory', path: '.' }
+
+  const segments = relativePath.split('/')
+  for (const [index, segment] of segments.entries()) {
+    currentPath = path.join(currentPath, segment)
+    try {
+      info = await lstat(currentPath)
+    } catch (error) {
+      if (error?.code === 'ENOENT') return { kind: 'missing', path: relativePath }
+      if (error?.code === 'ENOTDIR') return { kind: 'not-directory', path: segments.slice(0, index + 1).join('/') }
+      throw error
+    }
+    const inspectedPath = segments.slice(0, index + 1).join('/')
+    if (info.isSymbolicLink()) return { kind: 'symlink', path: inspectedPath }
+    if (!info.isDirectory()) return { kind: 'not-directory', path: inspectedPath }
+  }
+  return { kind: 'directory', path: relativePath }
 }
 
 function resolveStaticString(name, position, resolving = new Set()) {
@@ -198,6 +247,18 @@ function scanSourceFile(rootDir, filePath, text) {
     }
     return matches
   }
+  const isFoldedStringChild = (node) => {
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      const isFoldableParent = ts.isTemplateExpression(parent)
+        || ts.isParenthesizedExpression(parent)
+        || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.PlusToken)
+      if (!isFoldableParent) break
+      if (evaluateStaticString(parent, (name, position) => resolveStaticString(name, position)) !== null) {
+        return true
+      }
+    }
+    return false
+  }
   const visit = (node) => {
     if (isInsideDirectConsoleLog(node)) {
       ts.forEachChild(node, visit)
@@ -207,10 +268,13 @@ function scanSourceFile(rootDir, filePath, text) {
     const isTemplateChunk = node.kind === ts.SyntaxKind.TemplateHead
       || node.kind === ts.SyntaxKind.TemplateMiddle
       || node.kind === ts.SyntaxKind.TemplateTail
-    const foldedValue = ts.isTemplateExpression(node)
+    const isStaticComposition = ts.isTemplateExpression(node)
+      || (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)
+    const foldedValue = isStaticComposition
       ? evaluateStaticString(node, (name, position) => resolveStaticString(name, position))
       : null
-    if (foldedValue !== null || ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node) || isTemplateChunk) {
+    const isStringPart = ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node) || isTemplateChunk
+    if (foldedValue !== null || (isStringPart && !isFoldedStringChild(node))) {
       const value = foldedValue ?? node.text
       const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
       for (const message of findMatches(value)) {
@@ -232,24 +296,27 @@ export async function runG11({ rootDir = repositoryRoot } = {}) {
   const diagnostics = []
   try {
     for (const sourceDirectory of sources) {
-      let directoryInfo
-      try {
-        directoryInfo = await stat(sourceDirectory)
-      } catch (error) {
-        if (error?.code === 'ENOENT') {
-          return [{
-            rule: 'G11',
-            file: '<g11>',
-            message: `G11 required source directory '${relativePosix(absoluteRoot, sourceDirectory)}' is missing.`,
-          }]
-        }
-        throw error
-      }
-      if (!directoryInfo.isDirectory()) {
+      const relativeSourcePath = relativePosix(absoluteRoot, sourceDirectory)
+      const sourceStatus = await inspectSourceDirectory(absoluteRoot, relativeSourcePath)
+      if (sourceStatus.kind === 'symlink') {
         return [{
           rule: 'G11',
           file: '<g11>',
-          message: `G11 required source path '${relativePosix(absoluteRoot, sourceDirectory)}' is not a directory.`,
+          message: `G11 required source path '${sourceStatus.path}' is a symlink.`,
+        }]
+      }
+      if (sourceStatus.kind === 'missing') {
+        return [{
+          rule: 'G11',
+          file: '<g11>',
+          message: `G11 required source directory '${relativeSourcePath}' is missing.`,
+        }]
+      }
+      if (sourceStatus.kind === 'not-directory') {
+        return [{
+          rule: 'G11',
+          file: '<g11>',
+          message: `G11 required source path '${sourceStatus.path}' is not a directory.`,
         }]
       }
       const files = await collectSourceFiles(sourceDirectory)

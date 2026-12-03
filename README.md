@@ -60,7 +60,7 @@ bash kit-gates/verificar.sh . "npm run gates" G11
 bash kit-gates/verificar.sh . "npm run gates" G12
 ```
 
-Estado verificado em Node 22.14.0: 12 regras, zero findings; o kit completo barrou 21/21 fixtures em clone limpo. A suíte oficial independente do repositório base passou 51/51 contra cada uma das duas cópias. Para escopo, limitações e demais verificações, veja [gates](docs/gates.md).
+Estado verificado em Node 22.14.0: runner G1–G12 com zero findings; 126 testes combinados de `scripts/gates` e `scripts/env` passaram. A execução anterior do kit em clone limpo barrou 21/21 fixtures, sem puladas e com árvore limpa; ela antecede as correções finais de G11/kit e a revalidação atual está pendente. A suíte oficial independente do repositório base passou 51/51 contra cada uma das duas cópias. Para limites e estado atual das verificações, veja [gates](docs/gates.md).
 
 ## Arquitetura
 
@@ -77,11 +77,11 @@ HTTP adapta protocolo e injeta serviços compostos; serviços não dependem de E
 - `legacy-sla.ts` foi removido com autorização; Axios foi removido por não estar em uso.
 - O contrato HTTP e o schema Prisma/migrations não foram alterados.
 - Hook de commit versionado e instalado automaticamente na subida; commit limpo foi permitido e commits de teste com erro de tipo e variável sem uso foram bloqueados no clone isolado.
-- O blackbox oficial obtido em clone independente passou em A e B (51 testes por cópia). O fluxo de browser validou criação, triagem e upload em uma cópia, isolamento na outra e triagem independente. O kit integral passou 21/21. Os incidentes documentados apontam para commits preventivos no histórico.
+- O blackbox oficial obtido em clone independente passou em A e B (51 testes por cópia). O fluxo de browser validou criação, triagem e upload em cópias isoladas, inclusive em uma worktree Git real. A última execução registrada do kit barrou 21/21 fixtures sem puladas e restaurou a árvore, mas antecede as correções finais; a nova revalidação ainda está pendente.
 
 ## Incidentes
 
-Consulte o [registro de incidentes](docs/incidentes.md), com causa, prevenção aplicada e hash verificável de cada commit.
+Consulte o [registro de incidentes](docs/incidentes.md), que documenta três falhas observadas, suas prevenções e o hash verificável do commit que as implementa.
 
 ## Documentação do harness
 

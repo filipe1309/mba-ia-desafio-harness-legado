@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -10,6 +11,7 @@ import {
   restoreMutations,
   restorePlantedFiles,
   setManifestDependency,
+  validateTargetPath,
 } from '../../kit-gates/mutations.mjs'
 
 async function fixture(t) {
@@ -67,6 +69,37 @@ test('mutation fixtures reject paths outside the checked repository and ambiguou
   await assert.rejects(applyMutation(root, mutationFile, backups), /exactly one occurrence/i)
 })
 
+test('mutation targets reject symlinked directories that escape the repository', async (t) => {
+  const root = await fixture(t)
+  const repository = path.join(root, 'repo')
+  const outside = path.join(root, 'outside')
+  await mkdir(repository)
+  await mkdir(outside)
+  await symlink(outside, path.join(repository, 'api'))
+  const mutationFile = path.join(root, 'mutation.json')
+  await writeFile(path.join(outside, 'seed.ts'), 'if (!existing) create()\n')
+  await writeFile(mutationFile, JSON.stringify({
+    file: 'api/seed.ts',
+    replace: 'if (!existing) create()',
+    with: 'if (true) create()',
+  }))
+
+  await assert.rejects(applyMutation(repository, mutationFile, path.join(root, 'backups')), /symlink/i)
+  assert.equal(await readFile(path.join(outside, 'seed.ts'), 'utf8'), 'if (!existing) create()\n')
+})
+
+test('target validation rejects symlinks before the caller creates destination directories', async (t) => {
+  const root = await fixture(t)
+  const repository = path.join(root, 'repo')
+  const outside = path.join(root, 'outside')
+  await mkdir(repository)
+  await mkdir(outside)
+  await symlink(outside, path.join(repository, 'api'))
+
+  await assert.rejects(validateTargetPath(repository, 'api/new/sub/fixture.ts'), /symlink/i)
+  await assert.rejects(stat(path.join(outside, 'new')), { code: 'ENOENT' })
+})
+
 test('mutation fixtures refuse targets without write permission', async (t) => {
   const root = await fixture(t)
   const target = path.join(root, 'source.ts')
@@ -86,7 +119,7 @@ test('planted file cleanup removes an unchanged fixture', async (t) => {
   await mkdir(path.dirname(target), { recursive: true })
   await writeFile(source, 'fixture content\n')
 
-  await plantFile(source, target, state)
+  await plantFile(source, target, state, path.join(root, 'repo'))
   await restorePlantedFiles(state)
 
   await assert.rejects(stat(target), { code: 'ENOENT' })
@@ -101,7 +134,7 @@ test('planted file cleanup preserves and reports a concurrent edit', async (t) =
   await mkdir(path.dirname(target), { recursive: true })
   await writeFile(source, 'fixture content\n')
 
-  await plantFile(source, target, state)
+  await plantFile(source, target, state, path.join(root, 'repo'))
   await writeFile(target, 'concurrent user edit\n')
   await assert.rejects(restorePlantedFiles(state), (error) => {
     assert.match(error.message, /changed after the kit fixture/i)
@@ -110,6 +143,43 @@ test('planted file cleanup preserves and reports a concurrent edit', async (t) =
   })
   assert.equal(await readFile(target, 'utf8'), 'concurrent user edit\n')
   assert.equal((await readdir(state)).length, 1)
+})
+
+test('planted files reject targets reached through symlinked directories outside the repository', async (t) => {
+  const root = await fixture(t)
+  const repository = path.join(root, 'repo')
+  const outside = path.join(root, 'outside')
+  const source = path.join(root, 'fixture.modelo')
+  const target = path.join(repository, 'api/fixture.ts')
+  const state = path.join(root, 'state/planted')
+  await mkdir(repository)
+  await mkdir(outside)
+  await symlink(outside, path.join(repository, 'api'))
+  await writeFile(source, 'fixture content\n')
+
+  await assert.rejects(plantFile(source, target, state, repository), /symlink/i)
+  await assert.rejects(stat(path.join(outside, 'fixture.ts')), { code: 'ENOENT' })
+})
+
+test('mutation CLI runs when its script path contains spaces', async (t) => {
+  const root = await fixture(t)
+  const scriptDirectory = path.join(root, 'kit scripts')
+  await mkdir(scriptDirectory)
+  const script = path.join(scriptDirectory, 'mutations.mjs')
+  const repository = path.join(root, 'repo')
+  const source = path.join(root, 'fixture.modelo')
+  const target = path.join(repository, 'api/src/fixture.ts')
+  const state = path.join(root, 'state/planted')
+  await copyFile(new URL('../../kit-gates/mutations.mjs', import.meta.url), script)
+  await mkdir(path.dirname(target), { recursive: true })
+  await writeFile(source, 'fixture content\n')
+
+  const plant = spawnSync(process.execPath, [script, 'plant-file', source, target, state, repository], { encoding: 'utf8' })
+  assert.equal(plant.status, 0, plant.stderr)
+  assert.equal(await readFile(target, 'utf8'), 'fixture content\n')
+  const restore = spawnSync(process.execPath, [script, 'restore-planted', state], { encoding: 'utf8' })
+  assert.equal(restore.status, 0, restore.stderr)
+  await assert.rejects(stat(target), { code: 'ENOENT' })
 })
 
 test('manifest cleanup restores original bytes and mode when unchanged', async (t) => {

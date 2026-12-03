@@ -10,7 +10,7 @@ Este guia descreve o ciclo de vida implementado no workspace e separa testes de 
 
 O runtime foi exercitado com duas cópias isoladas e simultâneas neste host: A usou API `http://localhost:53276` e web `http://localhost:53277`; B usou API `http://localhost:61033` e web `http://localhost:61034`. Ambas passaram health e login pelo front. Na B foi criado `Fatura em dobro, urgente`; o worker classificou Financeiro/Urgente em cerca de 1,5 segundo, e o arquivo `acceptance-attachment.txt` foi gravado somente no diretório de uploads da B. A lista da A não exibiu o chamado recém-criado na B; um chamado de verificação criado na A também foi triado independentemente.
 
-A suíte blackbox foi obtida de um clone independente do repositório base e passou nas duas APIs (8 arquivos e 51 testes em cada execução). O runtime passou por restart do Docker durante o ensaio; A foi recuperada, B foi iniciada novamente, e ambas ficaram saudáveis. Os dados e uploads de cada cópia permaneceram em diretórios/volumes distintos. As URLs acima são evidência deste ensaio, não portas fixas para uso futuro.
+A suíte blackbox foi obtida de um clone independente do repositório base e passou nas duas APIs (8 arquivos e 51 testes em cada execução). O runtime passou por restart do Docker durante o ensaio; A foi recuperada, B foi iniciada novamente, e ambas ficaram saudáveis. Em uma verificação adicional, uma worktree Git real em `/tmp/balcao-worktree-b-20261201` subiu com portas próprias (`58188` API e `58189` web), criou chamado e recebeu anexo TXT; o arquivo persistiu apenas no diretório dessa worktree e a lista autenticada da cópia A não continha o chamado. A worktree B foi encerrada pelo lifecycle, preservando Postgres e anexos; A continuou saudável. Os dados e uploads de cada cópia permaneceram em diretórios/volumes distintos. As URLs são evidência dos ensaios, não portas fixas para uso futuro.
 
 Para gates e verificações no host, instale os pacotes do projeto e das partes que serão verificadas:
 
@@ -78,7 +78,7 @@ npm --prefix web run build
 node --experimental-strip-types --test web/tests/config.test.mjs web/tests/error-message.test.mjs
 ```
 
-Resultados verificados em Node 22.14.0: gates G1–G12, 0 findings; 110 testes combinados de `scripts/gates` e `scripts/env`; 84 testes da API sem `DATABASE_URL`; typecheck da API; build web; e 6 testes Node do web. O ciclo de vida foi validado em runtime em A e B, e o blackbox do workspace passou em ambas (51 testes cada, com 9 testes de health/auth repetidos após o restart de B). A suíte oficial independente continua pendente. Consulte [gates.md](gates.md) para escopo e limites dos gates.
+Resultados verificados em Node 22.14.0: gates G1–G12, 0 findings; 126 testes combinados de `scripts/gates` e `scripts/env`; 84 testes da API sem `DATABASE_URL`; typecheck da API; build web; e 6 testes Node do web. O ciclo de vida foi validado em cópias A/B, incluindo worktree Git, e a suíte oficial independente passou em A e B (51 testes cada). Consulte [gates.md](gates.md) para escopo e limites dos gates.
 
 ## Referências
 

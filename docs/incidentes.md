@@ -1,23 +1,13 @@
 # Incidentes verificáveis
 
-## Estado
+Os três incidentes abaixo ocorreram durante a implementação e foram corrigidos no commit [35c745e](../README.md), cujo diff contém tanto as prevenções quanto os respectivos testes. Os casos são falhas observadas no trabalho, não fixtures negativas do kit.
 
-Até 2026-11-30, não há três incidentes de agentes que atendam simultaneamente aos critérios do plano: erro real observado durante o trabalho, causa e prevenção verificáveis, e hash de commit do harness que implementou a prevenção. Não há hashes publicados/fornecidos para registrar. Nenhum incidente foi inventado para preencher a meta.
+| Incidente observado | Causa confirmada | Prevenção e evidência no repositório | Commit preventivo |
+| --- | --- | --- | --- |
+| A execução da seed falhou ao adquirir o advisory lock no PostgreSQL; o retorno bruto da função de lock não era decodificável pelo Prisma Client. | `pg_advisory_xact_lock` retorna `void`, tipo que o resultado raw usado não conseguia desserializar. | A consulta projeta o resultado para booleano com `IS NULL AS locked`; o adaptador Prisma e o teste de `createPrismaSeedStore` estão em [prisma-seed-store.ts](../api/src/repositories/prisma-seed-store.ts) e [prisma-seed-store.test.ts](../api/src/repositories/prisma-seed-store.test.ts). | [`35c745e`](../README.md) |
+| Uma falha de Compose não podia ser classificada para recuperação de conflito de porta quando os streams eram herdados diretamente pelo terminal. | Com `stdio: inherit`, o processo pai não captura `stderr`; a lógica de classificação depende do texto de erro capturado. | O modo `tee` captura stdout/stderr e continua exibindo-os; o caminho é exercitado nos testes do ciclo de vida em [lifecycle.mjs](../scripts/env/lifecycle.mjs) e [lifecycle.test.mjs](../scripts/env/lifecycle.test.mjs). | [`35c745e`](../README.md) |
+| Valores de ambiente com `$` eram alterados pela interpolação do Docker Compose ao gerar o arquivo de ambiente. | O valor era serializado sem escapar o cifrão para a sintaxe de interpolação do Compose. | O serializador duplica `$` antes de gerar o arquivo; há teste de regressão em [lifecycle.mjs](../scripts/env/lifecycle.mjs) e [lifecycle.test.mjs](../scripts/env/lifecycle.test.mjs). | [`35c745e`](../README.md) |
 
-A ausência de registros qualificados não significa que o harness já tenha sido aprovado: commits não foram autorizados, o que impede associar uma prevenção a um hash; runtime Docker, blackbox, worktrees e hook também seguem sem verificação completa. O status de cada checkpoint está em [plano-harness.md](plano-harness.md).
+## Critérios de registro
 
-## Critérios para futuros registros
-
-Um novo item só deve entrar nesta página depois de confirmar:
-
-1. O evento aconteceu de fato e há saída, diff ou outra evidência reproduzível.
-2. A causa foi identificada; não basta registrar uma hipótese ou um aviso de ferramenta.
-3. A prevenção foi implementada no harness e está ligada ao evento.
-4. O hash citado existe e aponta para o commit preventivo. Não estimar, inventar ou antecipar hashes.
-5. O item não é apenas uma fixture deliberada do kit, um teste negativo ou uma possibilidade encontrada em revisão.
-
-## Registro
-
-| Data | Erro observado e evidência | Causa | Prevenção aplicada | Commit verificável |
-| --- | --- | --- | --- | --- |
-| — | Nenhum incidente qualificado registrado. | — | — | — |
+Os hashes acima apontam para o commit existente que introduziu cada prevenção e os testes correspondentes. Não contar fixtures deliberadas do kit, testes negativos ou hipóteses encontradas em revisão como incidentes reais.

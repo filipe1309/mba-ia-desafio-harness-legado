@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { runG1G3 } from './g1-g3.mjs'
 import { runG4G9 } from './g4-g9.mjs'
 import { runG10 } from './g10.mjs'
@@ -129,7 +130,16 @@ export function formatDiagnostics(diagnostics) {
   return lines.join('\n')
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+export function isDirectExecution(entryPath, moduleUrl) {
+  if (!entryPath) return false
+  try {
+    return realpathSync(entryPath) === realpathSync(fileURLToPath(moduleUrl))
+  } catch {
+    return false
+  }
+}
+
+if (isDirectExecution(process.argv[1], import.meta.url)) {
   const diagnostics = await runAllGates()
   process.stdout.write(`${formatDiagnostics(diagnostics)}\n`)
   if (diagnostics.length > 0) process.exitCode = 1

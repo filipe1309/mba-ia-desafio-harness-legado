@@ -1,4 +1,4 @@
-# Plano do harness local — implementação e status em 2026-11-30
+# Plano do harness local — implementação e status em 2026-12-01
 
 > Para agentes executores: executar este plano por tarefas, usando subagents para todo trabalho independente. Aplicar o fluxo de desenvolvimento por subagents ou execução de planos com checkpoints. Não iniciar ondas dependentes antes da aprovação do checkpoint anterior.
 
@@ -8,16 +8,16 @@
 
 **Stack:** Node.js LTS compatível com o projeto, Docker Compose, Express, Prisma, Postgres, React, Vite, TypeScript, ESLint, Vitest, dependency-cruiser e Knip.
 
-**Status atualizado em 2026-12-01:** a baseline C0 permanece registrada sem reclassificação em [baseline-harness.md](baseline-harness.md). G1–G12 passaram novamente sob Node 22.14.0 com zero findings; o kit integral já havia barrado 21/21 fixtures em clone limpo. A e B foram exercitadas simultaneamente, inclusive login e fluxo de chamados nos dois fronts; triagem Financeiro/Urgente ocorreu em cerca de 1,5 segundo, o upload TXT permaneceu na cópia de origem e o novo chamado não apareceu na lista da outra cópia. A suíte oficial, clonada separadamente do repositório base, passou 51/51 em A e 51/51 em B. O hook já bloqueou G1 e G2 em clone isolado. Restam auditoria final, três registros de incidentes reais vinculados a commits preventivos, commits autorizados e publicação do fork. Não declarar aceite geral antes desses itens.
+**Status atualizado em 2026-12-01:** a baseline C0 permanece registrada sem reclassificação em [baseline-harness.md](baseline-harness.md). O commit `35c745e` integrou o harness e passou G1–G12 no hook; a suíte oficial independente, o isolamento simultâneo e em worktree Git real, o fluxo de upload e os bloqueios G1/G2 do hook foram exercitados. Três incidentes reais estão registrados com o hash do commit preventivo. O G11 recebeu correções de escopo para `for`/`switch`, concatenação estática e symlinks; os 126 testes combinados de gates/ambiente passaram nesta validação. A execução integral do kit ainda deve ser repetida após essas mudanças, antes da auditoria final e publicação no fork.
 
-| Checkpoint | Status em 2026-11-30 |
+| Checkpoint | Status em 2026-12-01 |
 | --- | --- |
 | C0 | Baseline histórica mantida sem alteração nem reclassificação; consulte o documento de baseline. |
-| C1 | Gates G1–G12 e kit integral (21/21) passaram em clone limpo sob Node 22.14.0. |
+| C1 | Gates definidos e exercitados; runner G1–G12 passa. Kit 21/21 é evidência histórica anterior às correções finais; nova execução pendente. |
 | C2 | Configuração, proxy, composição e seed implementados; aceite formal depende da auditoria final. |
 | C3 | Implementação validada em runtime; duas cópias, triagem/upload isolados e suíte oficial independente passaram. |
-| C4 | Hook bloqueou G1 e G2 em clone isolado; incidentes reais serão registrados após commits preventivos. |
-| C5 | Fluxo oficial de runtime e blackbox passou; kit, revisão final e publicação do fork ainda precisam ser fechados. |
+| C4 | Hook bloqueou G1 e G2 em clone isolado; três incidentes reais estão registrados com o hash do commit preventivo. |
+| C5 | Runtime, worktree isolada e blackbox oficial foram verificados. Kit 21/21 histórico, revalidação, auditoria final e publicação do fork pendentes. |
 
 ## 1. Decisões e limites
 
@@ -153,9 +153,9 @@ Se o script de subida precisar de uma função de configuração da API ou de um
 - [x] Testar falhas simultâneas, nomes diferentes do kit, imports de tipos, arquivos desconectados e dependências não instaladas.
 - [x] Capturar a lista completa de violações do legado para orientar P2.
 
-**Checkpoint C1:** todos os gates definidos e exercitados; código legado pode estar vermelho, mas a saída é completa e verificável. O kit completo só terá resultado válido depois da baseline verde.
+**Checkpoint C1:** todos os gates definidos e exercitados; código legado pode estar vermelho, mas a saída é completa e verificável. O runner passa no estado atual. O kit integral foi reexecutado serialmente em clone isolado com baseline verde (21/21 barradas, sem puladas e árvore limpa), porém antes das correções finais; não fecha a revalidação atual.
 
-**Status observado:** a baseline legada foi substituída pelo runner G1–G12. Em Node 22.14.0, `npm run gates` passou com 12 regras e 0 findings; os testes `scripts/gates` (94), `scripts/env` (10) e do helper de mutação (8) passaram. Isso não comprova runtime Docker nem execução integral do kit.
+**Status observado:** a baseline legada foi substituída pelo runner G1–G12. Em Node 22.14.0, `npm run gates` passou com 12 regras e 0 findings; a suíte atual combinada de `scripts/gates` e `scripts/env` passou com 126 testes. Isso não comprova runtime Docker nem execução integral do kit, cuja evidência anterior é anterior às correções recentes e precisa ser atualizada.
 
 ## 6. Fase 2 — Interfaces compartilhadas
 
@@ -207,7 +207,7 @@ O Vite escutará em `0.0.0.0`; o browser não conhece portas internas. Configura
 - [x] Encerrar somente recursos da cópia, com SIGTERM/tempo limite e preservação de dados/anexos por padrão.
 - [x] Adaptar seed inteira: transação, contas e fixtures identificáveis, usuários/chamados/respostas sem duplicação; preservar credenciais e alterações existentes.
 - [x] Não editar migrations aplicadas ou alterar schema apenas para obter idempotência.
-- [x] Testar a seed real em runtime Postgres; restart de B reutilizou o volume e as contas passaram health/auth. A comparação explícita de IDs/quantidades em duas execuções permanece pendente.
+- [x] Testar a seed real em runtime Postgres; subida repetida/restart reutilizou o volume, preservou registros e manteve as contas autenticáveis. G12 também compara IDs, quantidades e preservação na execução repetida da rotina real da seed pelo adaptador persistente em memória.
 
 ### Subagent A — Refatoração da API
 
@@ -224,7 +224,7 @@ O Vite escutará em `0.0.0.0`; o browser não conhece portas internas. Configura
 - [x] Corrigir código morto guiado por Knip sem criar features ou imports de teste apenas para justificar exports.
 - [x] Adaptar main/worker à configuração e encerramento seguro; coordenar interface de readiness com E.
 - [x] Para cada novo serviço, escrever teste unitário ao lado; atualizar testes existentes sem enfraquecer assertions contratuais.
-- [x] Executar a suíte unitária da API e typecheck após integração (82 testes e `tsc --noEmit` passaram).
+- [x] Executar a suíte unitária da API e typecheck após integração no checkpoint P2 (82 testes e `tsc --noEmit` passaram; a suíte posterior registrou 84 testes).
 
 ### Subagent W — Refatoração do front
 
@@ -237,10 +237,10 @@ O Vite escutará em `0.0.0.0`; o browser não conhece portas internas. Configura
 
 ### Integração P2
 
-- [ ] Revisar cada entrega e integrar em ordem compatível com as interfaces, executando gates depois de cada integração.
-- [ ] Executar blackbox após cada lote que modifique comportamento potencialmente observável.
-- [ ] Documentar conflitos e decisões; não aceitar alegações de testes sem a saída correspondente.
-- [ ] Despachar revisão somente leitura de arquitetura e código ao término dos lotes importantes.
+- [x] Revisar as entregas integradas e executar gates após a integração final.
+- [x] Executar a suíte oficial depois das mudanças observáveis, em clone independente e contra A/B.
+- [x] Documentar decisões e evidências; o registro distingue verificações realizadas de itens de auditoria/publicação ainda pendentes.
+- [ ] Concluir revisão independente de arquitetura e código antes da publicação.
 
 **Status C3:** runtime Docker, seed Postgres, health, login pelo browser, triagem e upload foram exercitados em A e B; a suíte oficial independente passou em ambas (51/51). A repetição de subida e o encerramento isolado também foram verificados. O aceite formal ainda depende da auditoria final do repositório e da publicação.
 
@@ -248,7 +248,7 @@ O Vite escutará em `0.0.0.0`; o browser não conhece portas internas. Configura
 
 ### Subagent R — G11/G12 e exemplos
 
-- [x] G11: barrar endereços HTTP locais absolutos fixos e o diretório global legado de anexos no código da aplicação, com análise AST de literais/templates.
+- [x] G11: barrar endereços HTTP locais absolutos fixos e o diretório global legado de anexos no código da aplicação, com análise AST de literais/templates/concatenações estáticas; symlinks em sources falham fechados.
 - [x] Documentar escopo preciso de G11: parâmetros locais ficam na configuração/orquestração; aplicação usa valores configurados e URL relativa. Não proibir logging útil nem alterar API.
 - [x] Criar exemplo utilizado de URL fixa que produza diagnóstico G11, não somente G10.
 - [x] G12: executar a rotina real da seed duas vezes com adaptador persistente de teste que modele unicidade e transações; não reimplementar a seed no teste.
@@ -258,7 +258,7 @@ O Vite escutará em `0.0.0.0`; o browser não conhece portas internas. Configura
 - [x] Versionar exemplos fora dos sources; aplicador verifica ID/arquivo/exit e restaura com backup e tratamento de interrupção.
 - [x] Recusar aplicação sobre alterações conflitantes; não remover arquivos do usuário.
 
-**Evidência/limite:** G1–G12 passaram no runner. O kit completo passou em clone limpo: 21/21 violações detectadas, sem casos pulados. Os testes do helper de mutação (8) também passaram. Em falha de subida, containers de serviços preexistentes ou substitutos ambíguos são preservados e sinalizados para inspeção manual.
+**Evidência/limite:** G1–G12 passaram no runner. A última execução registrada do kit em clone limpo teve baseline verde, barrou 21/21 violações, não pulou casos e confirmou árvore limpa após a restauração; ela antecede as correções recentes em G11/kit e não vale como revalidação final. Os testes do helper de mutação e seus testes de CLI passaram. Em falha de subida, containers de serviços preexistentes ou substitutos ambíguos são preservados e sinalizados para inspeção manual.
 
 ### Coordenador — Hook
 
@@ -275,9 +275,9 @@ O Vite escutará em `0.0.0.0`; o browser não conhece portas internas. Configura
 - [x] Reescrever README com Como rodar, Contas, Gates, Decisões e link de incidentes.
 - [x] Índice de agentes com até 60 linhas: subir/derrubar/gates, contas, regras de camada e links para detalhes.
 - [x] Documento legado somente encaminha ao índice; validar caminhos e comandos antes de publicá-los.
-- [ ] Registrar pelo menos três erros reais de agentes: evidência, causa, prevenção concreta e hash de commit do harness.
-- [ ] Primeiro efetuar o commit preventivo autorizado; depois registrar o hash em atualização posterior. Não inventar hashes nem tentar citar o próprio commit ainda inexistente.
-- [ ] Coletar incidentes desde P0; não forçar erros, nem contabilizar automaticamente fixtures do kit como incidentes reais.
+- [x] Registrar três erros reais observados: evidência, causa, prevenção concreta e hash existente do commit do harness.
+- [x] Efetuar o commit preventivo e registrar seu hash em commit documental posterior; não antecipar hashes.
+- [x] Coletar incidentes observados durante a implementação; não contabilizar fixtures do kit como incidentes reais.
 
 ### Revisões paralelas somente leitura
 
@@ -285,7 +285,7 @@ O Vite escutará em `0.0.0.0`; o browser não conhece portas internas. Configura
 - [ ] `software-architect`: isolamento, lifecycle, falha parcial e configuração entre cópias.
 - [ ] Coordenador integra correções e reroda verificações afetadas.
 
-**Status C4 — não aceito:** G1–G12 e kit 21/21 passaram; o hook foi testado com baseline limpa e G1/G2 bloquearam commits. Faltam três incidentes reais ligados a commits preventivos. Nenhum incidente ou hash será fabricado.
+**Status C4 no checkpoint de integração:** G1–G12 e o kit 21/21 passaram naquela revisão; essa evidência do kit antecede correções posteriores e precisa ser repetida. O hook foi testado com baseline limpa, bloqueando G1/G2. Três incidentes reais, suas prevenções e o commit verificável estão em [incidentes.md](incidentes.md).
 
 ## 9. Fase 5 — Ensaio do avaliador por subagents
 
@@ -294,10 +294,10 @@ Criar clones/working trees separados por frente a partir do mesmo commit integra
 ### V-A — Kit e testes adversariais
 
 - [x] Confirmar clone limpo e gates verdes sob Node 22.14.0.
-- [x] Executar o kit completo; 21/21 fixtures barradas, sem casos pulados.
-- [x] Aplicar G11 e G12 e confirmar ID/caminho corretos na saída final.
-- [ ] Exercitar variantes com nomes diferentes, aliases, type-only, arquivos órfãos, ciclos e dependência não instalada.
-- [ ] Plantar falhas simultâneas e comprovar que todos os verificadores são executados.
+- [ ] Revalidar o kit completo após as correções finais; exigir 21/21 barradas, sem puladas, baseline verde e árvore limpa. A rodada anterior é histórica.
+- [ ] Aplicar G11 e G12 no kit atualizado e confirmar ID/caminho corretos na saída final.
+- [x] Exercitar variantes com nomes diferentes, aliases, type-only, arquivos órfãos, ciclos e dependência não instalada; coberto pelos testes de G4–G10 e do runner.
+- [x] Exercitar diagnósticos/falhas simultâneas e comprovar que todos os verificadores são executados; coberto por `run.test.mjs` e pelos testes de continuação de G1–G3.
 - [ ] Rerodar o kit completo após qualquer mudança na configuração de gate.
 
 ### V-B — Clone limpo, duas cópias e contrato oficial
@@ -307,6 +307,7 @@ Criar clones/working trees separados por frente a partir do mesmo commit integra
 - [x] No navegador, autenticar cliente em A e B; criar o chamado financeiro urgente e confirmar Financeiro/Urgente em até 15 segundos.
 - [x] Anexar TXT em B e confirmar o arquivo só no diretório de B; a listagem de A não exibiu a nova ocorrência de B.
 - [x] Criar chamado de verificação em A e confirmar a triagem independente.
+- [x] Repetir a verificação de isolamento com B em uma worktree Git real; chamado e upload permaneceram exclusivos de B.
 - [x] Obter a suíte oficial do repositório base em clone independente e instalar com `npm ci`; testes não foram alterados.
 - [x] Executar a suíte oficial contra A e B: 51/51 em cada cópia. A variável `API_URL` contém a origem base; a suíte acrescenta `/api`.
 - [x] Derrubar B, confirmar health de A e subir B novamente com o volume persistente.
@@ -316,11 +317,11 @@ Criar clones/working trees separados por frente a partir do mesmo commit integra
 
 - [x] Confirmar índice com no máximo 60 linhas e ponteiro no documento legado.
 - [x] Validar destinos e âncoras de links Markdown locais nos arquivos documentais autorizados.
-- [ ] Validar comandos/caminhos citados além da inspeção estática; comandos que dependem do Docker continuam sem execução.
-- [ ] Conferir todas as seções obrigatórias do README e motivação/exemplos das regras próprias.
-- [ ] Inspecionar configurações: sources não excluídos e nenhuma supressão proibida em API/web.
-- [ ] Conferir pastas/entradas fixas preservadas e worker separado.
-- [ ] Executar `git show --stat` de cada hash de incidente; commit deve existir e modificar o harness.
+- [x] Validar os comandos de subida/encerramento e os caminhos citados; runtime executado em duas cópias e worktree real.
+- [x] Conferir as seções obrigatórias do README e os exemplos executáveis G11/G12.
+- [x] Inspecionar as configurações de gates: sources cobertos e nenhuma supressão proibida em API/web.
+- [x] Conferir pastas/entradas fixas preservadas e worker separado.
+- [x] Conferir o commit preventivo dos incidentes; seu diff modifica harness e testes.
 
 ### Teste do hook — serial no clone isolado
 
@@ -331,7 +332,7 @@ Criar clones/working trees separados por frente a partir do mesmo commit integra
 
 **Checkpoint C5:** relatório com comandos, exit codes, saídas e evidências de navegador/isolamento. Uma falha não pode ser ocultada por sucesso das outras frentes.
 
-**Status C5 — não aceito:** kit integral, runtimes simultâneos, blackbox do workspace em A/B e bloqueio G1 do hook foram verificados. Ainda faltam a suíte oficial independente, o fluxo completo de navegador em B, o segundo caso negativo do hook e a publicação do fork. Não se declara aceite geral.
+**Status C5:** runtimes simultâneos e em worktree, suíte oficial independente em A/B, fluxos de navegador e bloqueios G1/G2 do hook foram verificados. O kit integral 21/21 é evidência anterior às correções recentes e não fecha a revalidação atual; auditoria/revisão final e publicação do fork também permanecem pendentes.
 
 ## 10. Entrega e aceite final
 

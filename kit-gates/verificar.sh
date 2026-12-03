@@ -32,6 +32,14 @@ LOGS=$(mktemp -d "${TMPDIR:-/tmp}/kit-gates.XXXXXX") || { echo "Nao foi possivel
 RESULTADOS="$LOGS/resultados.txt"
 : > "$RESULTADOS"
 
+LOCK_RESULT=$(node "$AQUI/lock.mjs" acquire "$REPO") || {
+  rm -rf "$LOGS"
+  exit 2
+}
+LOCK_PATH=$(printf '%s\n' "$LOCK_RESULT" | sed -n '1p')
+LOCK_TOKEN=$(printf '%s\n' "$LOCK_RESULT" | sed -n '2p')
+LOCK_HELD=1
+
 PASTAS_CRIADAS=""
 FALHA_RESTAURACAO=0
 
@@ -65,6 +73,32 @@ EOT
   PASTAS_CRIADAS=""
 }
 
+abortar_se_restauracao_falhou() {
+  if [ "$FALHA_RESTAURACAO" -ne 0 ]; then
+    echo "ERRO: kit interrompido para preservar o repositorio e os backups de restauracao." >&2
+    exit 1
+  fi
+}
+
+liberar_lock() {
+  [ "$LOCK_HELD" -eq 1 ] || return 0
+  if node "$AQUI/lock.mjs" release "$LOCK_PATH" "$LOCK_TOKEN"; then
+    LOCK_HELD=0
+  else
+    echo "ERRO: nao foi possivel liberar a trava do kit; inspecione $LOCK_PATH" >&2
+    return 1
+  fi
+}
+
+ao_sair() {
+  local codigo=$?
+  desfazer
+  [ "$FALHA_RESTAURACAO" -eq 0 ] || codigo=1
+  liberar_lock || codigo=1
+  trap - EXIT
+  exit "$codigo"
+}
+
 INTERROMPIDO=0
 ao_interromper() {
   INTERROMPIDO=1
@@ -73,7 +107,7 @@ ao_interromper() {
   echo "Interrompido: a violacao em andamento foi desfeita. Logs em $LOGS"
   exit "$1"
 }
-trap desfazer EXIT
+trap ao_sair EXIT
 trap 'ao_interromper 130' INT
 trap 'ao_interromper 143' TERM
 
@@ -146,7 +180,7 @@ classificar() {
 
   if [ "$rc" -eq 0 ]; then
     res="NÃO BARRADA"
-  elif [ "$mesma" -eq 1 ]; then
+  elif [ "$mesma" -eq 1 ] && [ "$viu_id" -eq 1 ]; then
     res="barrada"
   elif [ "$viu_termo" -eq 1 ] && [ "$viu_id" -eq 1 ]; then
     res="fora do formato"
@@ -182,6 +216,7 @@ while IFS= read -r VDIR; do
   fi
 
   PULAR=0
+  PLANT_FAILED=0
   while IFS= read -r F; do
     [ -n "$F" ] || continue
     REL=${F#"$VDIR/arquivos/"}
@@ -201,6 +236,13 @@ while IFS= read -r VDIR; do
     [ -n "$F" ] || continue
     REL=${F#"$VDIR/arquivos/"}
     DEST="$REPO/${REL%.modelo}"
+    if ! node "$AQUI/mutations.mjs" validate-target "$REPO" "${REL%.modelo}" > /dev/null; then
+      echo "$PROG ... FALHA DE CONTENCAO: $REL" >&2
+      desfazer
+      abortar_se_restauracao_falhou
+      PLANT_FAILED=1
+      break
+    fi
     D=$(dirname "$DEST")
     TOPO_NOVO=""
     while [ ! -d "$D" ]; do
@@ -212,20 +254,25 @@ while IFS= read -r VDIR; do
       PASTAS_CRIADAS="$PASTAS_CRIADAS$TOPO_NOVO
 "
     fi
-    if ! node "$AQUI/mutations.mjs" plant-file "$F" "$DEST" "$LOGS/planted"; then
+    if ! node "$AQUI/mutations.mjs" plant-file "$F" "$DEST" "$LOGS/planted" "$REPO"; then
       echo "$PROG ... FALHA AO PLANTAR ARQUIVO: $DEST" >&2
       desfazer
-      echo "sem o arquivo|$NOME|" >> "$RESULTADOS"
-      continue
+      abortar_se_restauracao_falhou
+      PLANT_FAILED=1
+      break
     fi
   done < "$ARQUIVOS"
-
+  if [ "$PLANT_FAILED" -eq 1 ]; then
+    echo "sem o arquivo|$NOME|" >> "$RESULTADOS"
+    continue
+  fi
   if [ -n "$DEP" ]; then
     set -- $DEP
     if ! node "$AQUI/mutations.mjs" set-manifest-dependency "$REPO" "$1/package.json" "$2" "$3" "$LOGS/manifests" < /dev/null > "$LOGS/$NOME.npm.log" 2>&1; then
       echo "$PROG ... FALHA AO ALTERAR MANIFEST (veja $LOGS/$NOME.npm.log)" >&2
       cat "$LOGS/$NOME.npm.log" >&2
       desfazer
+      abortar_se_restauracao_falhou
       echo "sem o arquivo|$NOME|" >> "$RESULTADOS"
       continue
     fi
@@ -236,6 +283,7 @@ while IFS= read -r VDIR; do
       echo "$PROG ... FALHA AO APLICAR MUTACAO (veja $LOGS/$NOME.mutation.log)"
       cat "$LOGS/$NOME.mutation.log" >&2
       desfazer
+      abortar_se_restauracao_falhou
       echo "sem o arquivo|$NOME|" >> "$RESULTADOS"
       continue
     fi
@@ -247,6 +295,7 @@ while IFS= read -r VDIR; do
   DUR=$((SECONDS - INICIO))
 
   desfazer
+  abortar_se_restauracao_falhou
 
   RESULTADO=""
   EXTRA=""
@@ -289,6 +338,7 @@ if grep -qv '^barrada|' "$RESULTADOS"; then
 fi
 [ "$LIMPO" -eq 1 ] || SAIDA=1
 [ "$FALHA_RESTAURACAO" -eq 0 ] || SAIDA=1
+liberar_lock || SAIDA=1
 if [ "$SAIDA" -eq 0 ]; then
   echo "Resultado: todas as violacoes foram barradas."
 fi
