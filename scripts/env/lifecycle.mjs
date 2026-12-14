@@ -237,6 +237,33 @@ export function runCommand(command, args, options = {}) {
   })
 }
 
+export async function prepareGateDependencies(rootPath, execute = runCommand) {
+  for (const [directory, stage] of [
+    [rootPath, 'raiz'],
+    [path.join(rootPath, 'api'), 'api'],
+    [path.join(rootPath, 'web'), 'web'],
+  ]) {
+    console.log(`Preparando dependências dos gates: ${stage}`)
+    try {
+      await execute('npm', ['ci', '--include=dev'], { cwd: directory, tee: true })
+    } catch (error) {
+      throw new Error(`Falha ao instalar dependências dos gates em ${stage}`, { cause: error })
+    }
+  }
+
+  console.log('Gerando Prisma Client local para os gates')
+  try {
+    await execute(process.execPath, [
+      path.join(rootPath, 'api', 'node_modules', 'prisma', 'build', 'index.js'),
+      'generate',
+      '--schema',
+      path.join(rootPath, 'api', 'prisma', 'schema.prisma'),
+    ], { cwd: path.join(rootPath, 'api'), tee: true })
+  } catch (error) {
+    throw new Error('Falha ao gerar Prisma Client local para os gates', { cause: error })
+  }
+}
+
 function dockerExecutable() {
   return process.platform === 'win32' ? 'docker.exe' : 'docker'
 }
@@ -468,11 +495,12 @@ export async function startWorkspace(rootPath) {
   }
 
   return runWithLifecycleLock(paths.lockFile, async () => {
-    await ensureHooksInstalled(identity.realPath)
     await docker(['compose', 'version'])
     const existingMetadata = await loadMetadata(paths, identity)
     const before = await inspectOwnedResources(identity, existingMetadata)
     await assertSingleWorker(identity)
+    await prepareGateDependencies(identity.realPath)
+    await ensureHooksInstalled(identity.realPath)
     let metadata = await buildState(identity, paths, before, existingMetadata)
     const baselineIds = before.containers.map((item) => item.Id)
     const baselineServices = new Set(before.containers.map((item) => item.Config?.Labels?.['com.docker.compose.service']))
@@ -503,6 +531,10 @@ export async function startWorkspace(rootPath) {
       }
       console.log(`Balcão pronto: http://localhost:${metadata.ports.web}`)
       console.log(`API: http://localhost:${metadata.ports.api}`)
+      console.log(
+        `Banco desta cópia: PostgreSQL db:5432/balcao (interno ao projeto ${identity.projectName}; `
+        + `rede ${identity.projectName}-app; volume ${identity.projectName}-pgdata; sem porta no host)`,
+      )
       console.log(`Anexos desta cópia: ${paths.uploadDirectory}`)
       return { identity, metadata, paths }
     } catch (error) {
