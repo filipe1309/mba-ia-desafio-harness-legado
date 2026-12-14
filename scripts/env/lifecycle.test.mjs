@@ -9,6 +9,7 @@ import {
   buildComposeArgs,
   buildContainerCleanupCommands,
   getStateDirectory,
+  prepareGateDependencies,
   resolveCopyIdentity,
   runCommand,
   runWithLifecycleLock,
@@ -21,6 +22,57 @@ async function temporaryDirectory(t) {
   const directory = await mkdtemp(path.join(tmpdir(), 'balcao-env-test-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   return directory
+}
+
+test('gate preparation installs all local dependencies before generating Prisma', async (t) => {
+  const root = path.join(await temporaryDirectory(t), 'copy with spaces')
+  const calls = []
+
+  await prepareGateDependencies(root, async (command, args, options) => {
+    calls.push({ command, args, options })
+  })
+
+  assert.deepEqual(calls, [
+    { command: 'npm', args: ['ci', '--include=dev'], options: { cwd: root, tee: true } },
+    { command: 'npm', args: ['ci', '--include=dev'], options: { cwd: path.join(root, 'api'), tee: true } },
+    { command: 'npm', args: ['ci', '--include=dev'], options: { cwd: path.join(root, 'web'), tee: true } },
+    {
+      command: process.execPath,
+      args: [
+        path.join(root, 'api', 'node_modules', 'prisma', 'build', 'index.js'),
+        'generate',
+        '--schema',
+        path.join(root, 'api', 'prisma', 'schema.prisma'),
+      ],
+      options: { cwd: path.join(root, 'api'), tee: true },
+    },
+  ])
+})
+
+for (const [failureIndex, stage] of [
+  [0, 'raiz'],
+  [1, 'api'],
+  [2, 'web'],
+  [3, 'Prisma Client'],
+]) {
+  test(`gate preparation stops and reports failure at ${stage}`, async (t) => {
+    const root = await temporaryDirectory(t)
+    const failure = new Error('simulated command failure')
+    let calls = 0
+
+    await assert.rejects(
+      prepareGateDependencies(root, async () => {
+        const index = calls++
+        if (index === failureIndex) throw failure
+      }),
+      (error) => {
+        assert.ok(error.message.includes(stage), error.message)
+        assert.equal(error.cause, failure)
+        return true
+      },
+    )
+    assert.equal(calls, failureIndex + 1)
+  })
 }
 
 test('copy identity hashes the absolute real path, not its alias or basename', async (t) => {

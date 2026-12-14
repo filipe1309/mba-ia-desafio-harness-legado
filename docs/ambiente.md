@@ -6,21 +6,16 @@ Este guia descreve o ciclo de vida implementado no workspace e separa testes de 
 
 - Node.js 22 ou superior e npm.
 - Docker com o plugin `docker compose` disponível para o ciclo de vida local.
-- Dependências instaladas nos diretórios usados pelos comandos. O build das imagens do ambiente usa os lockfiles próprios da API e do web.
 
 O runtime foi exercitado com duas cópias isoladas e simultâneas neste host: A usou API `http://localhost:53276` e web `http://localhost:53277`; B usou API `http://localhost:61033` e web `http://localhost:61034`. Ambas passaram health e login pelo front. Na B foi criado `Fatura em dobro, urgente`; o worker classificou Financeiro/Urgente em cerca de 1,5 segundo, e o arquivo `acceptance-attachment.txt` foi gravado somente no diretório de uploads da B. A lista da A não exibiu o chamado recém-criado na B; um chamado de verificação criado na A também foi triado independentemente.
 
 A suíte blackbox foi obtida de um clone independente do repositório base e passou nas duas APIs (8 arquivos e 51 testes em cada execução). O runtime passou por restart do Docker durante o ensaio; A foi recuperada, B foi iniciada novamente, e ambas ficaram saudáveis. Em uma verificação adicional, uma worktree Git real em `/tmp/balcao-worktree-b-20261201` subiu com portas próprias (`58188` API e `58189` web), criou chamado e recebeu anexo TXT; o arquivo persistiu apenas no diretório dessa worktree e a lista autenticada da cópia A não continha o chamado. A worktree B foi encerrada pelo lifecycle, preservando Postgres e anexos; A continuou saudável. Os dados e uploads de cada cópia permaneceram em diretórios/volumes distintos. As URLs são evidência dos ensaios, não portas fixas para uso futuro.
 
-Para gates e verificações no host, instale os pacotes do projeto e das partes que serão verificadas:
+Em 2026-12-14, com Node 22.14.0, duas cópias descartáveis sem dependências locais subiram apenas com `up`, passaram os gates e tiveram projetos, redes, volumes, portas e anexos distintos. A repetição da subida preservou a identidade e o login; o hook rejeitou erros de tipo e variável não utilizada. Um lockfile incompatível interrompeu duas tentativas antes de criar containers ou instalar o hook. Os 136 testes combinados de `scripts/gates` e `scripts/env` passaram; o encerramento de A não afetou o health de B, e os volumes e anexos foram preservados.
 
-```sh
-npm ci
-npm --prefix api ci
-npm --prefix web ci
-```
+A subida prepara automaticamente as dependências locais da raiz, de `api/` e de `web/` com `npm ci --include=dev`, gera o Prisma Client no host e habilita o hook. Essa preparação é repetida a cada subida e recria os três diretórios `node_modules`; não execute instalações ou gates simultaneamente na mesma cópia. O primeiro preparo requer acesso aos registries npm e aos artefatos do Prisma; os builds também podem precisar baixar imagens Docker. Uma falha encerra a subida e informa a etapa; corrija a causa e repita o mesmo comando.
 
-A suíte blackbox tem dependências próprias; instale-as apenas quando for executar esse ensaio. A subida por Compose constrói imagens separadas com lockfiles da API e web.
+Os pacotes de `blackbox/` continuam separados e só precisam ser instalados para executar aquela suíte. A geração local não substitui a geração do Prisma Client na imagem Docker.
 
 ## Subir e encerrar
 
@@ -30,7 +25,7 @@ Na raiz do repositório, inicie o ambiente:
 node scripts/env/up.mjs
 ```
 
-O comando constrói as imagens, sobe Postgres, inicializa migrations e seed, e aguarda health da API, web e worker. Ao concluir, imprime as URLs e o diretório de anexos desta cópia. A API e o web são publicados somente em `127.0.0.1`, usando portas efêmeras; o banco e a porta de readiness do worker não são publicados no host.
+O comando prepara as dependências e o Prisma Client locais, habilita o hook, constrói as imagens, sobe Postgres, inicializa migrations e seed, e aguarda health da API, web e worker. Ao concluir, imprime as URLs do front e da API, a identificação do banco e o diretório de anexos desta cópia. A API e o web são publicados somente em `127.0.0.1`, usando portas efêmeras; o banco e a porta de readiness do worker não são publicados no host. O banco é identificado pelo projeto Compose, rede e volume; `db:5432/balcao` é seu endereço interno, não uma conexão pelo host.
 
 Encerre a cópia com:
 
@@ -66,7 +61,16 @@ A configuração tipada da API exige `DATABASE_URL`; `AI_MODE` aceita `fake` ou 
 
 ## Verificações sem subir o runtime
 
-Instale dependências conforme os diretórios envolvidos e execute na raiz:
+Para executar os gates sem subir o runtime, prepare as dependências e o Prisma Client localmente:
+
+```sh
+npm ci --include=dev
+(cd api && npm ci --include=dev)
+(cd web && npm ci --include=dev)
+(cd api && node node_modules/prisma/build/index.js generate --schema prisma/schema.prisma)
+```
+
+Esses comandos não são necessários separadamente após a subida. Execute na raiz:
 
 ```sh
 npm run gates

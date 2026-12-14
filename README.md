@@ -16,7 +16,11 @@ Na raiz:
 node scripts/env/up.mjs
 ```
 
-Use as URLs e o caminho de anexos impressos pelo comando. Para encerrar sem apagar os dados:
+A subida instala as dependências locais da raiz, de `api/` e de `web/`, incluindo as de desenvolvimento, e gera o Prisma Client local antes de habilitar o hook e subir os serviços. Depois dela, `npm run gates` funciona no host sem instalação manual adicional.
+
+Use as URLs, a identificação do banco e o caminho de anexos impressos pelo comando. O banco é identificado pelo projeto Compose, rede e volume da cópia; seu endereço `db:5432/balcao` é interno, sem porta publicada no host.
+
+Para encerrar sem apagar os dados:
 
 ```sh
 node scripts/env/down.mjs
